@@ -57,6 +57,24 @@ tidy() {
   rm -rf "$new" "$old"
 }
 
+# Whether the installed app runs: its program by its whole path, among this user's processes. A name or a pattern would
+# also find the test version, another copy, and any command line that mentions the app.
+app_runs() {
+  ps -xwwo comm= 2>/dev/null | grep -Fx "$target/Contents/MacOS/$APP_NAME" >/dev/null
+}
+# Looks twice a second until the app is "up" or "down", for so many seconds at most.
+app_gets() {
+  local looks=$(($2 * 2)) now
+  while :; do
+    now=down
+    if app_runs; then now=up; fi
+    [ "$now" != "$1" ] || return 0
+    [ "$looks" -gt 0 ] || return 1
+    looks=$((looks - 1))
+    sleep 0.5
+  done
+}
+
 # However it stops, the app is told: a step that failed, a variable that is not set, a closed window.
 stopped() {
   local code=$?
@@ -159,9 +177,14 @@ if ! signing="$(codesign --force --deep --sign - "$new" 2>&1)"; then
   printf '\n%s\n' "$signing" >&2
   fail "The new app could not be signed, so it was not installed."
 fi
-if pgrep -f "$APP_NAME.app/Contents/MacOS/" >/dev/null 2>&1; then
-  osascript -e "tell application \"$APP_NAME\" to quit" >/dev/null 2>&1 || true
-  sleep 2
+# Until the old app has really ended: only one can run, so a new one that starts before that ends again at once, and then
+# none is left. An app that does not end is not killed, as that could cut its work short; it stays, and nothing is replaced.
+quit_seconds=60
+if app_runs; then
+  # In the background: it waits for the app's answer, which may not come.
+  osascript -e "tell application \"$APP_NAME\" to quit" >/dev/null 2>&1 &
+  app_gets down "$quit_seconds" ||
+    fail "$APP_NAME did not quit within $quit_seconds seconds, so the new version was not installed. Quit it yourself (if it does not answer: Option-Command-Escape), then update again."
 fi
 if [ -e "$target" ]; then
   mv "$target" "$old"
@@ -180,5 +203,21 @@ AITRACK_TO="${AITRACK_TO:-$commit}"
 status "done" "Installed $commit"
 
 trap - ERR
-open "$target"
+# `open` also says that all is well when the app ends again right away: what counts is that it is still there a little later.
+opened=""
+for _ in 1 2 3; do
+  open "$target" || true
+  if app_gets up 10; then
+    sleep 5
+    if app_runs; then
+      opened=1
+      break
+    fi
+  fi
+done
+if [ -z "$opened" ]; then
+  status "done" "Installed $commit. The app did not open by itself: open it from $dest_dir."
+  finish "\"$APP_NAME\" is installed in $dest_dir, but it did not open by itself. Open it from there or from Launchpad."
+  exit 0
+fi
 finish "Done. \"$APP_NAME\" is in $dest_dir (also in Launchpad). Double-click any .aitrack file to open it in the app."

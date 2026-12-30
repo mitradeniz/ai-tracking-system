@@ -240,7 +240,7 @@ Ayrı bir indirme sunucusu yok: uygulama, kurulduğu git klonunu senin de çift 
 
 1. **Denetle.** Klonda `git fetch`; dalın, izlediği dalla (genellikle `origin/main`) karşılaştırılır. Hiçbir şey değişmez.
 2. **Güncelle.** `update-macos.command` arka planda çalışır: `git pull --ff-only`, sonra `install-macos.command`.
-3. **Derle ve değiştir.** Kilitli bağımlılıklar, derleme, paketleme, kurulu uygulamanın yanına kopyalama ve imzalama, uygulamadan çıkış, ikisini yer değiştirme, yeni sürümü açma. Bundan önce durursa kurulu uygulama olduğu gibi kalır ve bunu söyler ve sonraki güncelleme, indirilmiş olanı kurar.
+3. **Derle ve değiştir.** Kilitli bağımlılıklar, derleme, paketleme, kurulu uygulamanın yanına kopyalama ve imzalama, uygulamadan çıkış ve gerçekten kapanmasını bekleme (en çok 60 saniye; zorla kapatılmaz), ikisini yer değiştirme, yeni sürümü açma ve açık kaldığına bakma. Yer değiştirmeden önce durursa kurulu uygulama olduğu gibi kalır ve bunu söyler ve sonraki güncelleme, indirilmiş olanı kurar.
 4. **Geri bildir.** İlerleme `~/.aitrack/update-status.json`'da, çıktı `~/.aitrack/update.log`'da.
 
 Yalnızca **fast-forward** güncellemeler: hiçbir şey birleştirilmez, yeniden yazılmaz ya da üzerine yazılmaz; yerel değişiklikler güncellemeyi durdurur (yeniden yazılmış bir `package-lock.json` dışında, o geri alınır). Uygulama yeniden başlayınca çalışan sohbetler durur, bu yüzden önce sorar; yarıda kalanlar **Yanıtla** ya da **Gönder** ile devam eder.
@@ -258,6 +258,8 @@ Yalnızca **fast-forward** güncellemeler: hiçbir şey birleştirilmez, yeniden
 | *Klonda yerel değişiklikler var.* | Commit'le ya da kenara koy (`git stash`), sonra güncelle. |
 | *Hem klonunda hem GitHub'da yeni commit'ler var.* | Klonda `git pull`, sonra güncelle. |
 | *Güncelleme başarısız oldu: …* | `~/.aitrack/update.log`'u oku, nedenini düzelt (çoğu zaman eski bir Node.js ya da ağ yok), yeniden dene. |
+| *… did not quit within 60 seconds* | Hiçbir şey değiştirilmedi. Uygulamadan kendin çık (yanıt vermiyorsa: Option-Command-Escape), aç ve yeniden güncelle. |
+| *The app did not open by itself* | Yeni sürüm kurulu: Uygulamalar'dan aç. |
 | *Güncelleniyor…*'da kalıyor ya da uygulamayı yeniden başlatmayan bir güncellemeden sonra *Güncel* diyor. | Bu düzeltmeden önceki güncelleyici, 20'den fazla değişiklik birden gelince duruyordu. Klonundaki `update-macos.command`'a bir kez çift tıkla: indirilmiş olanı kurar. |
 
 </details>

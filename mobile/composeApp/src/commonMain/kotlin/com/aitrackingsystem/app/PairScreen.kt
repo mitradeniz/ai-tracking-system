@@ -22,7 +22,6 @@ import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.ringOf
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 
 /** The first screen: the eye is closed until this phone and a computer know each other's code. "opened": they do now. */
 @Composable

@@ -41,6 +41,20 @@ describe("computers that work together", () => {
   const show = (lang: Lang, el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, el)).replaceAll("&#x27;", "'");
   const card = (m: ReturnType<typeof model>, id: string, lang: Lang = "tr") => show(lang, createElement(TaskCard, { model: m, snap: m.snap.get(id)!, onOpen: () => undefined }));
 
+  it("a chat that waits for CI on another computer looks like one that waits here, until its time is over; put off and with the person too", () => {
+    const watches = (ms: number) => ({ Y: { computer: "d_mini", what: "CI of PR #42", until: new Date(Date.now() + ms).toISOString() } });
+    const now = card(model({ watches: watches(60_000) }), "Y");
+    expect(now).toContain(translator("tr")("watch_ci"));
+    expect(now).toContain("CI of PR #42");
+    expect(card(model({ watches: watches(-1000) }), "Y")).not.toContain("CI of PR #42");
+    // What this computer knows of its own chats comes from them.
+    expect(card(model({ watches: { X: watches(60_000).Y } }), "X")).not.toContain("CI of PR #42");
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    const said = model({ settings: { chats: {}, later: { N: { at, by: "manager" } }, withPerson: { Y: { agent: "b", since: ts, kept: true } } } });
+    expect(card(said, "N")).toContain("⏰");
+    expect(card(said, "Y")).toContain(translator("tr")("withYou_mark"));
+  });
+
   it("each card at work says on which computer it is and why; without the mode it is as before", () => {
     const m = model({ together });
     expect(card(m, "X")).toContain("🖥 bu bilgisayar · senin girişini gerektiriyor");

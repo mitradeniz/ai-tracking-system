@@ -6,6 +6,7 @@ import { addDevice, Connected, goAlong, LeadNote, newDevice, NoKey, SettingsBrok
 import { useNow } from "../src/components/Info.tsx";
 import { RunEntry } from "../src/components/Manager.tsx";
 import { ManagerChat } from "../src/components/ManagerChat.tsx";
+import { NotDone } from "../src/components/ManagerNotDone.tsx";
 import { Markdown, plainLine, splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
@@ -13,10 +14,53 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, refusedReason, shownStatus, statusClass, statusLabel, tidied, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
+
+describe("steps of the manager that were refused", () => {
+  const steps = [
+    ...["ui-today", "ios-auth", "ui-today"].map((task) => ({ type: "close", task, ok: false, detail: "Not a task waiting for a decision." })),
+    { type: "reply", task: "T1", ok: false, detail: "Not a task waiting for a decision." },
+    { type: "close", task: "T2", ok: false, detail: "Something new." },
+  ];
+  it("are one line for each reason, with how many and which tasks, in the UI language", () => {
+    const run = { id: "m-1", trigger: "manual", provider: "claude", state: "done", startedAt: "2026-12-30T00:00:00Z", forYou: [], actions: steps } as unknown as ManagerRun;
+    const html = (lang: Lang) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(NotDone, { run })));
+    const lines = html("tr").split("<li>").slice(1).map((l) => l.replace(/<[^>]*>/g, ""));
+    expect(lines).toEqual([
+      "Kapattı · 3 adım: ui-today, ios-auth — görev bir karar beklemiyordu",
+      "Cevap yazdı T1 — görev bir karar beklemiyordu",
+      "Kapattı T2 — Something new.",
+    ].map((l) => l.replace("Cevap yazdı", translator("tr")("mgr_action_reply"))));
+    expect(html("en")).toContain("3 steps:");
+    expect(html("en")).toContain("the task was not waiting for a decision");
+  });
+
+  it("say why in both languages, as far as the reason is known", () => {
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(refusedReason("Finished: only its open problems can be closed.", t)).toBe(t("mgr_no_finished"));
+      expect(refusedReason("The person talks with b about T3 themselves; it is left alone until they hand it back.", t)).toBe(t("mgr_no_yours", { chat: "b", task: "T3" }));
+      expect(refusedReason("T3 waits until 2026-12-31 10:00 (the person said so); it is left alone until then.", t)).toBe(t("mgr_no_held", { task: "T3", when: "2026-12-31 10:00" }));
+      expect(refusedReason("Sending a task needs full authority; left for the person.", t)).toBe(t("mgr_no_authority"));
+    }
+  });
+});
+
+describe("putting the Terminal windows in order", () => {
+  it("says how many, that there is none, and which stayed, in both languages", () => {
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(tidied({ arranged: 0, kept: 0 }, t)).toBe(t("tidy_none"));
+      expect(tidied({ arranged: 0, kept: 2 }, t)).toBe(t("tidy_noneKept"));
+      expect(tidied({ arranged: 3, kept: 0 }, t)).toMatch(/3$/);
+      expect(tidied({ arranged: 3, kept: 1 }, t)).toMatch(/3\..*1$/);
+      expect(localError("Terminal did not answer in time, so its windows may not all be in order. Try again in a moment.", t)).toBe(t("err_tidyLate"));
+    }
+  });
+});
 
 describe("a chat's Terminal window on the board", () => {
   it("says that it looks frozen, or is over and still open, and nothing of one that is quiet or asks", () => {
@@ -405,6 +449,42 @@ describe("who is connected, in the list of devices", () => {
     expect(page([active("d_m", "Studio", "node", { online: false, seenAt: long })])).toContain(`Son görülme: ${formatTime(new Date(long).toISOString(), "tr")}`);
   });
 
+  it("shows a vault's service by itself: not as a phone, and not as something to trust", async () => {
+    const devices = [active("d_p", "Pixel", "app"), active("d_v", "Mini", "vault", { trusted: undefined })];
+    const tr = list(page(devices));
+    expect(tr.indexOf("Telefonlar")).toBeLessThan(tr.indexOf("Pixel"));
+    expect(tr.indexOf("Pixel")).toBeLessThan(tr.indexOf("<h4>Kasa</h4>"));
+    expect(tr.indexOf("<h4>Kasa</h4>")).toBeLessThan(tr.indexOf("Mini"));
+    expect(tr).toContain("Yalnız kasası için");
+    expect(tr).not.toContain("bu bilgisayar güvenmiyor");
+    expect(list(page(devices, "en"))).toContain("Only for its vault");
+    const calls = { cloudApprove: async () => devices[1]!, cloudTrust: async () => devices[1]! };
+    expect(await addDevice(calls, "x", {} as never, translator("en"))).toContain("for its vault only");
+    expect(localError("That is a vault's service: it is on the hub already", translator("tr"))).toContain("kasanın servisi");
+  });
+
+  it("says how the vault is, and that only the phone approves; it has no button for that", () => {
+    const vault = (more: Partial<CloudDevice> = {}) => active("d_v", "aitrack-kasa", "vault", { trusted: undefined, ...more });
+    const of = (devices: CloudDevice[], old = false) => vaultState(devices, now, old);
+    expect(of([])).toBe("none");
+    expect(of([active("d_p", "Pixel", "app", { online: true })])).toBe("none");
+    expect(of([vault({ state: "revoked" })])).toBe("none");
+    expect(of([vault({ state: "pending", pairUntil: now + 60_000 })])).toBe("pending");
+    expect(of([vault({ state: "pending", pairUntil: now - 1 })])).toBe("none");
+    expect(of([vault({ online: true })])).toBe("on");
+    expect(of([vault({ online: false, seenAt: now - 60_000 })])).toBe("off");
+    // The hub does not say it, or its list is from before.
+    expect(of([vault()])).toBe("unknown");
+    expect(of([vault({ online: true })], true)).toBe("unknown");
+    // One that was taken out and set up anew.
+    expect(of([vault({ state: "revoked" }), vault({ kid: "d_v2", online: true })])).toBe("on");
+    const html = page([vault({ online: true })]);
+    expect(html).toContain("Servisi hub&#x27;a bağlı.");
+    expect(html).toContain("yalnız telefonda onaylanır");
+    expect(html.slice(html.indexOf("<h4>Kasa</h4>"), html.indexOf("Sistem hareketleri") + 1 || undefined)).not.toMatch(/<button[^>]*>[^<]*[Oo]nayla/);
+    expect(page([], "en")).toContain("No service is set up.");
+  });
+
   it("says nothing with a hub that does not tell it, and nothing of devices that are not in", () => {
     const html = page([active("d_m", "Studio", "node"), active("d_p", "Pixel", "app"), ...["pending", "revoked", "unlisted"].map((state) => active(`d_${state}`, state, "app", { state, online: true }))]);
     for (const name of ["Studio", "Pixel", "pending", "revoked", "unlisted"]) expect(html).toContain(name);
@@ -775,6 +855,11 @@ describe("refused steps and decisions", () => {
     expect(shownStatus(ci)).toBe("watching");
     expect(statusLabel(ci, shownStatus(ci), tr)).toBe("CI sırada");
     expect(statusClass(ci, shownStatus(ci))).toBe("watching w-ci_queued");
+    const vault = snap({ status: "in_progress", lastMessage: "Watching: vault approval on the phone (until 14:05)." });
+    expect(shownStatus(vault)).toBe("watching");
+    expect(statusLabel(vault, shownStatus(vault), tr)).toBe("Kasa onayı bekliyor");
+    expect(statusLabel(vault, shownStatus(vault), translator("en"))).toBe("Waits for vault approval");
+    expect(statusClass(vault, shownStatus(vault))).toBe("watching w-vault");
     const working = snap({ status: "in_progress", lastMessage: "Claude Code is working." });
     expect(statusLabel(working, shownStatus(working), tr)).toBe(tr("status_in_progress"));
     expect(statusClass(working, shownStatus(working))).toBe("in_progress");

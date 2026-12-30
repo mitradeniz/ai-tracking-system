@@ -11,6 +11,7 @@
  */
 
 import { isObject, readPayload } from "./payload.ts";
+import { isVaultBody, type VaultEnvelopeType } from "./vault-shape.ts";
 import { buf, fromBase64url, isBase64url, randomBytes, subtle, toBase64url, utf8, type CryptoKeyLike, type CryptoKeyPairLike } from "./webcrypto.ts";
 
 export { fromBase64url, toBase64url };
@@ -25,8 +26,9 @@ export const CLOCK_SKEW_MS = 60_000;
 /** The largest payload accepted (base64url characters). */
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 
-export type EnvelopeType = "auth" | "command" | "device.trust" | "device.revoke" | "project.remove";
-export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke", "project.remove"];
+/** The "vault" ones are for the vault's service on a Mac and for the hub (vault.ts); a computer takes none of them. */
+export type EnvelopeType = "auth" | "command" | "device.trust" | "device.revoke" | "project.remove" | VaultEnvelopeType;
+export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke", "project.remove", "vault.release", "vault.fill", "vault.unlock", "vault.read", "vault.remove"];
 
 /** A public key as JSON (RFC 7517), P-256 only. */
 export interface PublicJwk {
@@ -119,9 +121,12 @@ export interface DeviceTrustBody {
 export interface DeviceRevokeBody {
   kid: string;
 }
-/** A node runs chats; an app is the phone or desktop app; a browser is the web page. */
-export type DeviceKind = "node" | "app" | "browser";
-export const DEVICE_KINDS: readonly DeviceKind[] = ["node", "app", "browser"];
+/**
+ * A node runs chats; an app is the phone or desktop app; a browser is the web page; a vault is the vault's service
+ * on a Mac (docs/cloud/vault.md): no computer and no phone, it changes no devices and gets nothing of the projects.
+ */
+export type DeviceKind = "node" | "app" | "browser" | "vault";
+export const DEVICE_KINDS: readonly DeviceKind[] = ["node", "app", "browser", "vault"];
 
 const P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n;
 const B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
@@ -141,7 +146,7 @@ export function validJwk(value: unknown): value is PublicJwk {
 }
 
 /** Whether this has the form of a device's id. */
-const isDeviceId = (value: unknown): value is string => typeof value === "string" && /^d_[A-Za-z0-9_-]{22}$/.test(value);
+export const isDeviceId = (value: unknown): value is string => typeof value === "string" && /^d_[A-Za-z0-9_-]{22}$/.test(value);
 
 /** Only the public parts, in a fixed order. */
 export function publicJwk(jwk: PublicJwk): PublicJwk {
@@ -173,7 +178,11 @@ const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
  * says. 80 bits, so nobody can search for another key with the same code.
  */
 export async function deviceCode(jwk: PublicJwk): Promise<string> {
-  const hash = await keyHash(jwk);
+  return codeOfHash(await keyHash(jwk));
+}
+
+/** The first 80 bits of a hash, as a person reads and types them. */
+export function codeOfHash(hash: Uint8Array): string {
   let out = "";
   let bits = 0;
   let count = 0;
@@ -261,12 +270,15 @@ export function peekPayload(envelope: Envelope): EnvelopePayload | null {
   if (p.typ === "device.revoke" && !isDeviceId(p.body.kid)) return null;
   if (p.typ === "device.trust" && !isDevice(p.body.device)) return null;
   if (p.typ === "project.remove" && !(typeof p.body.project === "string" && PROJECT_ID.test(p.body.project))) return null;
+  if (!isVaultBody(p.typ, p.body)) return null;
   return p as unknown as EnvelopePayload;
 }
 
 /** The device in an approval, all of it: what is missing or of another kind is not guessed. Its id is checked with the signature. */
 function isDevice(value: unknown): value is DeviceTrustBody["device"] {
   if (!isObject(value) || !isDeviceId(value.kid) || typeof value.name !== "string" || !validJwk(value.jwk)) return false;
+  // A strong key may change devices, whatever its kind: a vault's service never has one.
+  if (value.kind === "vault" && value.strong === true) return false;
   return DEVICE_KINDS.includes(value.kind as DeviceKind) && (value.strong === undefined || typeof value.strong === "boolean");
 }
 

@@ -124,6 +124,26 @@ describe("approving a device over a hub that was taken over", () => {
     expect(approvals.map((x) => (peekPayload((x as { envelope: Envelope }).envelope)!.body as { device: { kind: string } }).device.kind)).toEqual(["app", "node"]);
   });
 
+  it("lets a vault's service onto the hub, and never into its own list", async () => {
+    const service = await device();
+    const code = await deviceCode(service.jwk);
+    devices = [row(service, { kind: "vault", name: "Vault on the Mini" })];
+    let said = "";
+    const out = vi.spyOn(process.stdout, "write").mockImplementation((s) => ((said += String(s)), true));
+    try {
+      await cloudCommand(["approve", code, "--data-dir", dir]);
+      devices = [row(service, { kind: "vault", name: "Vault on the Mini", state: "active" })];
+      await cloudCommand(["devices", "--data-dir", dir]);
+    } finally {
+      out.mockRestore();
+    }
+    expect(said).toContain("as a vault's service");
+    expect(said).toContain("only for its vault");
+    expect((peekPayload((approvals[0] as { envelope: Envelope }).envelope)!.body as { device: object }).device).toMatchObject({ kid: service.kid, kind: "vault" });
+    await expect(cloudCommand(["trust", code, "--data-dir", dir])).rejects.toThrow(/vault's service/);
+    expect(await trusted()).toEqual([]);
+  });
+
   it("does not approve a device whose encryption key the hub changed", async () => {
     const phone = await device();
     const attacker = await device();
@@ -280,6 +300,18 @@ describe("the trust list, from what the hub kept", () => {
     expect(s.list().map((k) => k.kid).sort()).toEqual([phone.kid, pad.kid].sort());
     // What it let in is a phone without such a key: that one changes nothing.
     expect(await s.apply(await trust(pad, mac, minutes(1)))).toBe("needs a key that asks for the person");
+  });
+
+  it("takes a vault's service in from nobody, and nobody in from it", async () => {
+    const [mac, service, pad] = [await device(), await device(), await device()];
+    const t = await store(mac, { kind: "node" });
+    expect(await t.apply(await trust(mac, service, minutes(-5), { kind: "vault" }))).toBe("a vault's service");
+    // Nor one that also says it may change devices: that is no approval at all.
+    expect(await t.apply(await trust(mac, service, minutes(-4), { kind: "vault", strong: true }))).toBe("malformed payload");
+    expect(await t.apply(await trust(service, pad, minutes(-3)))).toMatch(/not trusted|unknown/);
+    // The one after it in the hub's list is heard all the same, also one of a kind that a newer version made up.
+    await t.sync([listed(service, { approval: await trust(mac, service, minutes(-5), { kind: "vault" }) }), listed(service, { approval: await trust(mac, service, minutes(-5), { kind: "something new" }) }), listed(pad, { approval: await trust(mac, pad, minutes(-4)) })]);
+    expect(t.list().map((k) => k.kid).sort()).toEqual([mac.kid, pad.kid].sort());
   });
 
   it("goes by what the person said on a computer, not by what is only noted as the device's kind", async () => {

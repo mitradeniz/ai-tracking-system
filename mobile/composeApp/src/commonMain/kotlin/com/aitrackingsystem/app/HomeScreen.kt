@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +35,6 @@ import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.ringOf
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** The tasks of every project, as the eye shows them. */
 fun UiState.ring(): List<RingPart> = projects.flatMap { ringOf(it.board?.tasks.orEmpty(), it.board?.needsPerson.orEmpty()) }
@@ -63,11 +64,12 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
                 Icon(Icons.Right, null, Modifier.size(14.dp), tint = Look.current.colors.soft)
             }
             if (stops && wide) stop(Modifier)
+            if (desk.phone.vault != null) IconButton(Icons.Key, stringResource(Res.string.vault)) { desk.go(Place.Vault) }
             IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
         }
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
-        val (title, line) = headline(state, ring, you, requests.size)
+        val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.wanted?.size ?: 0))
         // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
             Eye(
@@ -83,6 +85,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         // Before the cards: it is not looked for when it is needed.
         if (stops && !wide) stop(Modifier.fillMaxWidth())
         state.away?.let { AwayPanel(it, state, desk) }
+        desk.phone.vault?.let { VaultNotice(it) { desk.go(Place.Vault) } }
         ask()
         for (p in state.projects) if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
         for ((p, r) in requests) key(p.id, r.from, r.id) { RequestCard(p, r, state, desk) }

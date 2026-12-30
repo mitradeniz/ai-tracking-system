@@ -1,0 +1,162 @@
+{
+ "_about": "What Claude Code 2.1.358 drew for a question in its window (recorded 2026-12-29 in a terminal of 40 rows, 120 columns; wrapped and permission: 64 and 60): the menu, from its top rule on, and then what it drew for each key, one after the other. All questions are made up.",
+ "explained": {
+  "menu": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[0;38;2;168;168;168m· \u001b[9G\u001b[mColour\r\r\n\u001b[K\r\r\n  Which colour?\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mBlue\u001b[m\u001b[K\r\r\n       \u001b[38;2;168;168;168mPick blue\u001b[m\u001b[K\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mGreen\u001b[K\u001b[8G\u001b[B\u001b[38;2;168;168;168mPick green\u001b[m\r\r\n    \u001b[38;2;168;168;168m3. \u001b[mRed\r\r\n\u001b[8G\u001b[38;2;168;168;168mPick red\u001b[m\r\r\n    \u001b[38;2;168;168;168m4. Type something else\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · enter to select · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[9A\u001b]0;✳ AskUserQuestion colour tool call\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[9B\r\u001b[9A   \u001b[8GBlue\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8GGreen\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[7B\r\u001b[7A   \u001b[8GGreen\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8GRed\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[5B\r\u001b[5A   \u001b[8GRed\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8G\u001b[0;2mType something else\u001b[31G\u001b[2B\u001b[0;38;2;168;168;168mubmi\u001b[39Gctrl+g to edit in VS Code · \u001b[67Gesc to cancel\u001b[m\u001b[8G\u001b[2A\u001b[?25h"
+   ],
+   [
+    "down",
+    ""
+   ],
+   [
+    "up",
+    "\u001b[?25l\u001b[3B\r\u001b[5A  \u001b[38;2;177;185;249m❯\u001b[8GRed\r\r\n\r\n   \u001b[8G\u001b[38;2;168;168;168mType something else\u001b[31G\u001b[2Belec\u001b[39Gesc to cancel\u001b[m\u001b[K\u001b[3G\u001b[4A"
+   ]
+  ]
+ },
+ "wrapped": {
+  "menu": "────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[0;38;2;168;168;168m· \u001b[9G\u001b[mRelease\r\r\n\u001b[K\r\r\n  \u001b[2m│ \u001b[5G\u001b[mHow should the example page be put online, now that the\r\r\n  \u001b[2m│ \u001b[5G\u001b[mform is finished and the tests pass on this computer?\u001b[K\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mAt once, to all visitors, without waiting for the\u001b[8G\u001b[Bsecond review of the form\u001b[m\r\r\n\u001b[8G\u001b[38;2;168;168;168mThe page is there today. There are 3 steps:�1. \u001b[55Gbuild\u001b[m\r\r\n\u001b[8G\u001b[38;2;168;168;168mit�2. \u001b[14Gcopy it to the server�3. \u001b[39Glook at it\u001b[m\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mLater\r\r\n\u001b[8G\u001b[38;2;168;168;168m2. A number at the start, and a description that is\u001b[m\r\r\n\u001b[8G\u001b[38;2;168;168;168mlong enough to go on in the next line of a narrow\u001b[m\r\r\n\u001b[8G\u001b[38;2;168;168;168mwindow\u001b[m\r\r\n    \u001b[38;2;168;168;168m3. \u001b[mNot at all\r\r\n\u001b[8G\u001b[38;2;168;168;168mLater\u001b[m\r\r\n    \u001b[38;2;168;168;168m4. Type something else\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · enter to select · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[13A\u001b]0;✳ Example page release\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[13B\r\u001b[13A   \u001b[8GAt once, to all visitors, without waiting for the\u001b[8G\u001b[Bsecond review of the form\r\u001b[3B  \u001b[38;2;177;185;249m❯\u001b[8GLater\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[9B\r\u001b[9A   \u001b[8GLater\r\u001b[4B  \u001b[38;2;177;185;249m❯\u001b[8GNot at all\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[5B\r\u001b[5A   \u001b[8GNot at all\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8G\u001b[0;2mType something else\r\r\n\r\n  \u001b[0;38;2;168;168;168menter to submit\u001b[21Gctrl+g to edit in VS Code · \u001b[49Gesc to cancel\u001b[m\u001b[8G\u001b[2A\u001b[?25h"
+   ],
+   [
+    "down",
+    ""
+   ],
+   [
+    "down",
+    ""
+   ],
+   [
+    "up",
+    "\u001b[?25l\u001b[3B\r\u001b[5A  \u001b[38;2;177;185;249m❯\u001b[8GNot at all\r\r\n\r\n   \u001b[8G\u001b[38;2;168;168;168mType something else\r\r\n\r\n  ↑/↓ to navigate\u001b[21Genter to select · \u001b[39Gesc to cancel\u001b[m\u001b[K\u001b[3G\u001b[4A"
+   ]
+  ]
+ },
+ "bare": {
+  "menu": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[0;38;2;168;168;168m· \u001b[9G\u001b[mGo on\r\r\n\u001b[K\r\r\n  Go on?\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mYes\u001b[m\u001b[K\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mNo\u001b[K\r\r\n    \u001b[38;2;168;168;168m3. Type something else\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · enter to select · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[5A\u001b]0;✳ AskUserQuestion tool confirmation prompt\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[5B\r\u001b[5A   \u001b[8GYes\r\r\n  \u001b[38;2;177;185;249m❯\u001b[8GNo\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[4B\r\u001b[4A   \u001b[8GNo\r\r\n  \u001b[38;2;177;185;249m❯\u001b[8G\u001b[0;2mType something else\u001b[31G\u001b[2B\u001b[0;38;2;168;168;168mubmi\u001b[39Gctrl+g to edit in VS Code · \u001b[67Gesc to cancel\u001b[m\u001b[8G\u001b[2A\u001b[?25h"
+   ],
+   [
+    "down",
+    ""
+   ],
+   [
+    "down",
+    ""
+   ],
+   [
+    "up",
+    "\u001b[?25l\u001b[3B\r\u001b[4A  \u001b[38;2;177;185;249m❯\u001b[8GNo\r\r\n   \u001b[8G\u001b[38;2;168;168;168mType something else\u001b[31G\u001b[2Belec\u001b[39Gesc to cancel\u001b[m\u001b[K\u001b[3G\u001b[3A"
+   ]
+  ]
+ },
+ "ticked": {
+  "menu": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[0;38;2;168;168;168m· \u001b[9G\u001b[mParts\r\r\n\u001b[K\r\r\n  Which parts do you want?\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[m[ ] \u001b[38;2;177;185;249mHeader\u001b[m\u001b[K\r\r\n           \u001b[38;2;168;168;168mThe top of the page\u001b[m\u001b[K\r\r\n    \u001b[38;2;168;168;168m2. \u001b[m[ ] Footer\u001b[K\u001b[12G\u001b[B\u001b[38;2;168;168;168mThe end of the page\u001b[m\r\r\n    \u001b[38;2;168;168;168m3. \u001b[m[ ] \u001b[38;2;168;168;168mType something else\u001b[m\r\r\n\u001b[8G\u001b[1mSubmit\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · space to toggle · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[8A\u001b]0;✳ AskUserQuestion tool page parts\u0007",
+  "keys": [
+   [
+    "enter",
+    "\u001b(B\u000f\u001b[?2004h\u001b[8B\u001b[8G\u001b[8A\u001b[38;2;78;186;101m[✔]\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[8B\r\u001b[8A   \u001b[12GHeader\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[12GFooter\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[6B\r\u001b[6A   \u001b[12GFooter\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[12G\u001b[0;2mType something else\u001b[21G\u001b[3B\u001b[0;38;2;168;168;168menter to confirm · \u001b[40Gctrl+g to edit in VS Code · \u001b[68Gesc to cancel\u001b[m\u001b[12G\u001b[3A\u001b[?25h"
+   ],
+   [
+    "down",
+    "\u001b[?25l\u001b[4B\r\u001b[4A   \u001b[12G\u001b[38;2;168;168;168mType something else\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G   \u001b[1mSubmit\u001b[40G\u001b[2B\u001b[0;38;2;168;168;168mesc to cancel\u001b[m\u001b[K\r\r\n"
+   ]
+  ]
+ },
+ "several": {
+  "menu": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[7m Colour \u001b[17G\u001b[mSize   Submit\r\r\n\u001b[K\r\r\n  Which colour?\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mBlue\u001b[m\u001b[K\r\r\n       \u001b[38;2;168;168;168mPick blue\u001b[m\u001b[K\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mGreen\u001b[K\u001b[8G\u001b[B\u001b[38;2;168;168;168mPick green\u001b[m\r\r\n    \u001b[38;2;168;168;168m3. Type something else\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[7A\u001b]0;✳ AskUserQuestion colour and size test\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[7B\r\u001b[7A   \u001b[8GBlue\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8GGreen\u001b[m\u001b[3G"
+   ],
+   [
+    "enter",
+    "\u001b[5B\u001b[7G\u001b[10A Colour ✔  \u001b[18G\u001b[1;7m Size \u001b[m  Submit\u001b[9G\u001b[2Bsize?\u001b[K\r\r\n  \u001b[38;2;177;185;249m❯\u001b[8GSmall\u001b[8G\u001b[B\u001b[38;2;168;168;168mFits a phone\r\r\n    2. \u001b[mLarge\u001b[8G\u001b[B\u001b[38;2;168;168;168mFits a desk\u001b[m\u001b[3G\u001b[3A"
+   ],
+   [
+    "down",
+    "\u001b[7B\r\u001b[7A   \u001b[8GSmall\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8GLarge\u001b[m\u001b[3G"
+   ],
+   [
+    "enter",
+    "\u001b[5B\u001b[18G\u001b[10A Size ✔  \u001b[27G\u001b[1;7m Submit \u001b[3G\u001b[2B\u001b[27mColour:  \u001b[mGreen\r\r\n  \u001b[1mSize:    \u001b[mLarge\r\r\n\u001b[K\u001b[5G\u001b[B\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mSubmit answers\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mCancel\u001b[K\r\r\n\u001b[K\r\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\r\r\n\u001b[m\u001b[K\u001b[3G\u001b[4A"
+   ]
+  ]
+ },
+ "permission": {
+  "menu": "\u001b[38;2;177;185;249m────────────────────────────────────────────────────────────\r\r\n \u001b[1mBash command\u001b[m\u001b[K\r\r\n \u001b[38;2;168;168;168mRun shell command\u001b[m\r\r\n\r\n\u001b[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\u001b[m\r\r\n \u001b[2m│ \u001b[4G\u001b[mcurl -s http://127.0.0.1:9/a-rather-long-example-path/th\r\r\n \u001b[2m│ \u001b[4G\u001b[mat-goes-on/and-on --output example-file.txt\r\r\n\u001b[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\u001b[m\r\r\n\r\n Do you want to proceed?\r\r\n \u001b[38;2;177;185;249m❯ \u001b[4G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mYes\u001b[m\r\r\n   \u001b[38;2;168;168;168m2. \u001b[mYes, and don’t \u001b[22Gask again for: curl *\r\r\n   \u001b[38;2;168;168;168m3. \u001b[mYes, and switch to auto mode \u001b[38;2;168;168;168m· \u001b[38Gauto mode handles\u001b[m\r\r\n\u001b[7G\u001b[38;2;168;168;168mthese prompts for you\u001b[m\r\r\n   \u001b[38;2;168;168;168m4. \u001b[mNo\r\r\n\r\n \u001b[38;2;168;168;168mtab to amend · \u001b[17Gesc to cancel\u001b[m\r\r\n\u001b[2G\u001b[7A\u001b]0;✳ Curl download to example-file.txt\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[7B\r\u001b[7A  \u001b[7GYes\r\r\n \u001b[38;2;177;185;249m❯\u001b[7GYes, and don’t \u001b[22Gask again for:\r\u001b[5B \u001b[38;2;168;168;168mesc to cancel\u001b[m\u001b[K\u001b[43G\u001b[5A\u001b[?25h"
+   ],
+   [
+    "down",
+    "\u001b[?25l\u001b[6B\r\u001b[6A  \u001b[7GYes, and don’t \u001b[22Gask again for:\r\r\n \u001b[38;2;177;185;249m❯\u001b[7GYes, and switch to auto mode\u001b[m\u001b[2G"
+   ],
+   [
+    "down",
+    "\u001b[5B\r\u001b[5A  \u001b[7GYes, and switch to auto mode\r\r\n\r\n \u001b[38;2;177;185;249m❯\u001b[7GNo\r\r\n\r\n \u001b[38;2;168;168;168mtab to amend · \u001b[17Gesc to cancel\u001b[m\u001b[2G\u001b[2A"
+   ],
+   [
+    "up",
+    "\u001b[3B\r\u001b[5A \u001b[38;2;177;185;249m❯\u001b[7GYes, and switch to auto mode\r\r\n\r\n  \u001b[7G\u001b[mNo\r\r\n\r\n \u001b[38;2;168;168;168mesc to cancel\u001b[m\u001b[K\u001b[2G\u001b[4A"
+   ]
+  ]
+ },
+ "field": {
+  "menu": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\r\n  \u001b[1mAsk \u001b[0;38;2;168;168;168m· \u001b[9G\u001b[mColour\r\r\n\u001b[K\r\r\n  Which colour?\r\r\n  \u001b[38;2;177;185;249m❯ \u001b[5G\u001b[38;2;168;168;168m1. \u001b[38;2;177;185;249mBlue\u001b[m\u001b[K\r\r\n       \u001b[38;2;168;168;168mPick blue\u001b[m\u001b[K\r\r\n    \u001b[38;2;168;168;168m2. \u001b[mGreen\u001b[K\u001b[8G\u001b[B\u001b[38;2;168;168;168mPick green\u001b[m\r\r\n    \u001b[38;2;168;168;168m3. Type something else\u001b[m\r\r\n\r\n  \u001b[38;2;168;168;168m↑/↓ to navigate · enter to select · esc to cancel\u001b[m\r\r\n\u001b[3G\u001b[7A\u001b]0;✳ AskUserQuestion colour tool call\u0007",
+  "keys": [
+   [
+    "down",
+    "\u001b(B\u000f\u001b[?2004h\u001b[7B\r\u001b[7A   \u001b[8GBlue\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8GGreen\u001b[m\u001b[3G"
+   ],
+   [
+    "down",
+    "\u001b[5B\r\u001b[5A   \u001b[8GGreen\r\r\n\r\n  \u001b[38;2;177;185;249m❯\u001b[8G\u001b[0;2mType something else\u001b[31G\u001b[2B\u001b[0;38;2;168;168;168mubmi\u001b[39Gctrl+g to edit in VS Code · \u001b[67Gesc to cancel\u001b[m\u001b[8G\u001b[2A\u001b[?25h"
+   ],
+   [
+    "enter",
+    ""
+   ]
+  ]
+ }
+}

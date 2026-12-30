@@ -21,7 +21,7 @@ kotlin {
         withHostTest { isIncludeAndroidResources = true }
     }
     if (ios) {
-        listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
+        listOf(iosArm64(), iosSimulatorArm64()).forEach {
             it.binaries.framework {
                 baseName = "ComposeApp"
                 isStatic = true
@@ -42,8 +42,10 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
         }
+        getByName("androidHostTest").kotlin.srcDir("../shared/src/vaultTest/kotlin")
         getByName("androidHostTest").dependencies {
             implementation(libs.kotlin.test.junit)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.robolectric)
         }
     }

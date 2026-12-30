@@ -18,7 +18,7 @@ kotlin {
     // The JVM target runs the protocol tests on a computer: ./gradlew :shared:jvmTest
     jvm()
     if (ios) {
-        listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
+        listOf(iosArm64(), iosSimulatorArm64()).forEach {
             it.binaries.framework {
                 baseName = "Shared"
                 isStatic = true
@@ -38,6 +38,8 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        // A hub for vaults that both the engine's tests and the screens' (composeApp) use.
+        jvmTest { kotlin.srcDir("src/vaultTest/kotlin") }
         jvmTest.dependencies {
             implementation(libs.kotlin.test)
             // Time that does not depend on how busy the computer is.

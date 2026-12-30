@@ -37,7 +37,7 @@ const (
 	Revoked = "revoked"
 )
 
-// Device is a computer (node), the phone or desktop app, or a browser, known by its public key.
+// Device is a computer (node), the phone or desktop app, a browser, or a vault's service on a Mac, known by its public key.
 type Device struct {
 	Kid  string       `json:"kid"`
 	Name string       `json:"name"`
@@ -187,7 +187,7 @@ const (
 
 // Store holds the hub's data in memory and on disk.
 //
-// Four locks, taken only in this order: keysTurn, mu, keysMu, devicesMu. Events and documents are written to the
+// Five locks, taken only in this order: keysTurn, mu, keysMu, vaultsMu, devicesMu. Events and documents are written to the
 // disk under mu, keys under keysTurn: nobody who only reads them, or writes something else, waits for that. The
 // devices have one of their own, so that taking a device out waits for nothing that it, or anybody else, has the
 // hub write.
@@ -209,6 +209,9 @@ type Store struct {
 
 	devicesMu sync.RWMutex
 	devices   map[string]*Device
+
+	vaultsMu sync.Mutex // all of vaults, also while one is written
+	vaults   *vaultStore
 
 	audit    *auditLog // what devices of the hub did
 	openings *auditLog // what anybody may cause: a log of its own, so that it pushes nothing out of the other
@@ -253,6 +256,9 @@ func OpenStore(dir string) (*Store, error) {
 		}
 	}
 	var err error
+	if s.vaults, err = openVaults(filepath.Join(dir, "vaults")); err != nil {
+		return nil, err
+	}
 	if s.audit, err = openAudit(filepath.Join(dir, "audit")); err != nil {
 		return nil, err
 	}
@@ -274,6 +280,9 @@ func (s *Store) Close() {
 			l.file.close()
 		}
 	}
+	s.vaultsMu.Lock()
+	s.vaults.close()
+	s.vaultsMu.Unlock()
 	s.audit.close()
 	s.openings.close()
 }
@@ -662,7 +671,8 @@ func (s *Store) CountActive() int {
 // person each time it signs; a phone with another key may not, as whoever holds the phone could sign
 // with it. Kind and Strong are what the approving device signed (the setup code vouches for the first).
 // Computers check the same for themselves (trust.ts): this keeps the registry from going ahead of them.
-func (d Device) ChangesDevices() bool { return d.Kind == "node" || d.Strong }
+// A vault's service may not, whatever it says of its key.
+func (d Device) ChangesDevices() bool { return d.Kind == "node" || (d.Strong && d.Kind != "vault") }
 
 // active: whether the device is active. What a device saves is checked with this when its turn has come: what still
 // waits when the device is revoked is not saved. Only what is on its way to the disk at that very moment gets there,

@@ -5,9 +5,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.aitrackingsystem.shared.AskScope
+import com.aitrackingsystem.shared.AskState
+import com.aitrackingsystem.shared.BrowserAsk
+import com.aitrackingsystem.shared.AskTarget
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.ChatRequest
 import com.aitrackingsystem.shared.ComputerView
+import com.aitrackingsystem.shared.HeldBack
+import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.Prefs
@@ -16,6 +22,12 @@ import com.aitrackingsystem.shared.RequestAction
 import com.aitrackingsystem.shared.RequestBy
 import com.aitrackingsystem.shared.ShownRequest
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.VaultAsk
+import com.aitrackingsystem.shared.VaultEntry
+import com.aitrackingsystem.shared.VaultQuestion
+import com.aitrackingsystem.shared.VaultSide
+import com.aitrackingsystem.shared.VaultText
+import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import kotlinx.coroutines.CoroutineScope
@@ -178,5 +190,183 @@ class BellTest {
         until("one") { there().keys == setOf("p/w2") }
         assertTrue(there().getValue("p/w2").detailed())
         follow.cancelAndJoin()
+    }
+
+    private fun used(at: Long?, stage: VaultView.Stage = VaultView.Stage.Ready) = VaultView(stage = stage, kitUsed = at, items = listOf(VaultEntry("i", listOf(VaultSide("v", "d", 1, VaultText("Secret shop", "me@example.com"), emptyMap())), false, null, emptyList(), false)))
+
+    /** Somebody opened the vault with its page: said once, without a name of what is in it, and on the lock screen like all others. */
+    @Test
+    fun aUsedRecoveryPageIsTold() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(used(null))
+        var tell = scope.launch { bell.vault(views, { false }, locked, false) }
+        views.value = used(5)
+        until("told") { "vault" in there() }
+        val n = there().getValue("vault")
+        assertEquals("Your vault's recovery page was used", n.says().first())
+        assertTrue(n.says().none { "Secret" in it || "example.com" in it }, "${n.says()}")
+        assertEquals("waiting", n.channelId)
+        assertEquals(Notification.VISIBILITY_SECRET, n.visibility)
+        assertTrue(n.actions.isNullOrEmpty())
+        locked.value = true
+        until("no details") { there()["vault"]?.says() == listOf("Something waits for you") }
+        locked.value = false
+        until("the details again") { there()["vault"]?.says()?.size == 3 }
+
+        // Swiped away: not again for the same time, also when the app started anew in between; again for another one.
+        manager.cancelAll()
+        tell.cancelAndJoin()
+        views.value = used(null, VaultView.Stage.Loading)
+        tell = scope.launch { bell.vault(views, { false }, locked, false) }
+        views.value = used(5)
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        views.value = used(9)
+        until("the next time") { "vault" in there() }
+        // The tasks' notifications come and go beside it.
+        val states = MutableStateFlow(state(1))
+        val follow = scope.launch { bell.follow(states, { false }, locked, false) }
+        until("both") { there().keys == setOf("vault", "p/w1") }
+        states.value = state()
+        until("the task's is settled") { there().keys == setOf("vault") }
+        // The person said in the app that they know.
+        views.value = used(null)
+        until("gone") { there().isEmpty() }
+        follow.cancelAndJoin()
+        tell.cancelAndJoin()
+    }
+
+    @Test
+    fun aUsedRecoveryPageIsNotToldToWhoeverHasTheAppOpen() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vault(MutableStateFlow(used(5)), { true }, locked, false) }
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        tell.cancelAndJoin()
+    }
+
+    private fun held(vararg reqs: String) = VaultView(stage = VaultView.Stage.Ready, open = true, held = if (reqs.isEmpty()) emptyList() else listOf(HeldBack("i", "Secret shop", reqs.size, 100L + reqs.size, reqs.toSet())))
+
+    /** An answer was held back: a sound once for each request, no word of which item, and on the lock screen like all others. */
+    @Test
+    fun anAnswerThatWasHeldBackIsToldOnce() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(held())
+        var looking = false
+        var tell = scope.launch { bell.vaultHeld(views, { looking }, locked, false) }
+        views.value = held("a")
+        until("told") { "vault-held" in there() }
+        val n = there().getValue("vault-held")
+        assertEquals(listOf("The vault held back an answer", "Your approval ended. Open the app to see why and what to do."), n.says().distinct())
+        assertEquals("waiting" to Notification.VISIBILITY_SECRET, n.channelId to n.visibility)
+        assertTrue(n.extras.keySet().none { "Secret shop" in "${n.extras.get(it)}" })
+        locked.value = true
+        until("no details") { there()["vault-held"]?.says() == listOf("Something waits for you") }
+        assertEquals(Notification.VISIBILITY_PUBLIC, there().getValue("vault-held").visibility)
+        locked.value = false
+        until("again") { there()["vault-held"]?.says()?.first() == "The vault held back an answer" }
+
+        // Swiped away: not again for the same, also when the app or the connection started anew.
+        manager.cancelAll()
+        tell.cancelAndJoin()
+        views.value = VaultView()
+        tell = scope.launch { bell.vaultHeld(views, { looking }, locked, false) }
+        views.value = held("a")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        // The phone started anew and took it away: back without a sound.
+        tell.cancelAndJoin()
+        tell = scope.launch { bell.vaultHeld(views, { looking }, locked, true) }
+        until("back") { there()["vault-held"]?.channelId == "waiting-quiet" }
+        views.value = held("a", "b")
+        until("the next one") { there()["vault-held"]?.channelId == "waiting" }
+        // Read in the app.
+        views.value = held()
+        until("gone") { there().isEmpty() }
+        // In front of the person it stands on the first page.
+        looking = true
+        views.value = held("c")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        tell.cancelAndJoin()
+    }
+
+    @Test
+    @Config(qualifiers = "tr")
+    fun anAnswerThatWasHeldBackIsToldInTurkish() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vaultHeld(MutableStateFlow(held("a")), { false }, locked, false) }
+        until("told") { "vault-held" in there() }
+        assertEquals(listOf("Kasa bir cevabı kesti", "Onayın bitti. Nedenini ve ne yapacağını görmek için uygulamayı aç."), there().getValue("vault-held").says().distinct())
+        tell.cancelAndJoin()
+    }
+
+    /** Nobody is left to hide it when the phone is locked. */
+    @Test
+    fun anAnswerThatWasHeldBackIsCoveredWithTheOthers() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vaultHeld(MutableStateFlow(held("a")), { false }, locked, false) }
+        until("told") { "vault-held" in there() }
+        tell.cancelAndJoin()
+        bell.coverAll(ending = true)
+        assertEquals(listOf("Something waits for you"), there().getValue("vault-held").says())
+        bell.clear()
+        assertEquals(emptySet(), there().keys)
+    }
+
+    private fun asked(vararg reqs: String) = VaultView(stage = VaultView.Stage.Ready, asks = reqs.mapIndexed { i, r ->
+        VaultAsk(VaultQuestion(r, "d", "i", "v", "p", AskTarget("GET", "secret-shop.example.com", "/v1/hidden"), null, AskScope(1, 120), "landing-page", "writer", "LP-3", "the reason", Jwk(x = "x", y = "y"), 100L + i, 9_000), AskState.Fits, "Secret shop", "me@example.com")
+    })
+
+    /** Of what a chat asks for with a secret nothing is told, on the lock screen or off it; and nothing in the notification approves it. */
+    @Test
+    fun aRequestForASecretIsToldWithoutAWordOfIt() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(asked())
+        var looking = false
+        var tell = scope.launch { bell.vaultAsks(views, { looking }, locked) }
+        views.value = asked("a")
+        until("told") { "vault-asks" in there() }
+        val n = there().getValue("vault-asks")
+        assertEquals(listOf("A vault request waits for you", "Open the app to look at it. It is approved only there."), n.says().distinct())
+        assertEquals("waiting", n.channelId)
+        assertEquals(Notification.VISIBILITY_SECRET, n.visibility)
+        assertTrue(n.actions.isNullOrEmpty())
+        val all = n.extras.keySet().joinToString { "${n.extras.get(it)}" }
+        for (word in listOf("secret-shop", "hidden", "Secret shop", "me@example.com", "writer", "landing-page", "LP-3", "the reason")) assertTrue(word !in all, word)
+        locked.value = true
+        until("no details") { there()["vault-asks"]?.says() == listOf("Something waits for you") }
+        assertTrue(there().getValue("vault-asks").actions.isNullOrEmpty())
+        locked.value = false
+        until("again") { there()["vault-asks"]?.says()?.first() == "A vault request waits for you" }
+
+        // Swiped away: only another one brings it back.
+        manager.cancelAll()
+        locked.value = true
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        views.value = asked("a", "b")
+        until("the next one") { there()["vault-asks"]?.channelId == "waiting" }
+        locked.value = false
+        views.value = asked()
+        until("settled") { there().isEmpty() }
+        // While the person looks at the app it is on its first page.
+        looking = true
+        views.value = asked("c")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+
+        // The app started anew, and the service asks for the same again: it is there, without a sound.
+        looking = false
+        tell.cancelAndJoin()
+        views.value = asked()
+        tell = scope.launch { bell.vaultAsks(views, { looking }, locked) }
+        views.value = asked("c")
+        until("back") { there()["vault-asks"]?.channelId == "waiting-quiet" }
+        // What the person's browser asks for is told in the same words.
+        views.value = VaultView(stage = VaultView.Stage.Ready, browser = listOf(BrowserAsk.Form("d", "d", "secret-shop.example.com", 200, 9_000, Jwk(x = "x", y = "y"))))
+        until("the browser") { there()["vault-asks"]?.channelId == "waiting" }
+        assertEquals("A vault request waits for you", there().getValue("vault-asks").says().first())
+        assertTrue(there().getValue("vault-asks").extras.let { x -> x.keySet().none { "secret-shop" in "${x.get(it)}" } })
+        tell.cancelAndJoin()
+        bell.clear()
+        assertEquals(emptySet(), there().keys)
     }
 }

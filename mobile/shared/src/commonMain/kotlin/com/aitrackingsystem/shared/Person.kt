@@ -51,8 +51,70 @@ sealed interface Confirm {
     /** All that the hub has of a project goes, for every device. "id": the hub's word for one whose name this phone never saw; null: not even that is shown. */
     data class RemoveProject(val name: String?, val id: String?) : Confirm
 
+    /**
+     * What the vault does with one of the keys that ask (docs/cloud/vault.md). "title": of the one item it is about; "count": how many
+     * items, when they are several, or how many requests; "names": the phones that go. "where": method and address of a request.
+     */
+    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList(), val where: String? = null, val code: String? = null) : Confirm
+
     /** The key takes itself out, and with it the devices it let in. */
     data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
+}
+
+enum class VaultStep {
+    /** A new vault: this phone and its recovery kit. */
+    Make,
+
+    /** Opens the titles, for as long as the vault is not locked. */
+    Unlock,
+
+    /** Opens one secret: to show it, or to keep the password that a new one takes the place of. */
+    Show, Keep,
+
+    /** Opens one password for the form of a page or an app. */
+    Fill,
+
+    /** Signs a change: an item as it is from now on, one that is deleted, or which of two that were changed at once counts. */
+    Save, Delete, Choose,
+
+    /** Signs many new items at once, from the file of another password manager. */
+    TakeIn,
+
+    /** The item with which the recovery kit is tried, and that the kit opened it. */
+    Trial, Tried,
+
+    /** Opens all secrets, to close them for a new kit too; and signs them closed for whoever is in now. */
+    OpenAll, CloseAll,
+
+    /** A roster: with a new kit, or without a phone. */
+    NewKit, TakeOut,
+
+    /** What waited to go out is closed anew, as who is in the vault has changed meanwhile. */
+    Again,
+
+    /** A roster: with the service on a Mac, or without it. */
+    LetIn, ServiceOut,
+
+    /** On a new phone: what it says of itself, for the one that lets it in. On that one: a roster with the new phone. */
+    AskIn, LetPhone,
+
+    /** A roster on top of two that came after the same one. */
+    JoinLists,
+
+    /** An item from which chats may ask for requests from now on, by these rules; or not any more. */
+    OpenToChats, CloseToChats,
+
+    /** Lets the secret of one item go for one request of a chat. */
+    Approve,
+
+    /** Opens one password for a form in the Mac's browser and signs that; before it, the secret that makes the one-time code, for the code of the moment. */
+    FillBrowser, FillCode,
+
+    /** Opens a new password that the browser offers. */
+    OpenOffer,
+
+    /** The service may take requests again. */
+    ServiceOn,
 }
 
 /** What the person confirms with an answer, made from what the board says. */
@@ -133,6 +195,9 @@ interface PersonKey {
 
     /** Makes a new one in place of any there was. */
     fun make()
+
+    /** The certificates by which the phone's maker vouches for it, its own first; null: there are none (an iPhone, or a key from before that was asked for). */
+    fun chain(): List<ByteArray>? = null
 
     /**
      * What does not fit into the dialog of "sign" is shown whole before it. On its own, because the time of what is signed runs

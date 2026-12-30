@@ -474,13 +474,17 @@ export class CloudAdmin {
   private async add(typed: string, state: "pending" | "active", strong: boolean, computer: boolean): Promise<DeviceView> {
     const c = await this.client();
     const d = await this.find(c, typed, state, strong, computer);
+    // It is let onto the hub for its vault, and never into this computer's list: it gives no work here and reads nothing.
+    const vault = d.kind === "vault";
+    if (vault && state === "active") throw new HttpError(409, "That is a vault's service: it is on the hub already, and there is nothing to trust it with here.");
     if (d.kid === c.key.kid) throw new HttpError(409, "That is this computer's own code. Type the one on the other device.");
     const enc = await encKeyOf(d.enc, d.jwk);
     if (!enc) throw new HttpError(409, "That device's encryption key is not signed by the device: do not approve it.");
     const name = plainName(d.name);
     if (state === "pending") await this.hub(() => c.approve({ kid: d.kid, name, kind: d.kind, jwk: d.jwk, ...(strong && { strong }) }));
-    await this.here(async () => (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc }));
+    if (!vault) await this.here(async () => (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc }));
     this.changed({ ...d, state: "active" });
+    if (vault) return { kid: d.kid, name, kind: d.kind, state: "active" };
     await this.app?.node()?.trustChanged().catch(() => undefined);
     return { kid: d.kid, name, kind: d.kind, state: "active", trusted: { name, by: "you", ...(strong && { strong: true }), ...(computer && { computer: true }) } };
   }

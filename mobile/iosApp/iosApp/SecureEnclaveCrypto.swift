@@ -5,18 +5,15 @@ import ComposeApp
 /// The phone's encryption key in the Secure Enclave, another key than the one it signs with, and the
 /// cryptography the protocol needs (CryptoKit). See Envelope.kt (DeviceCrypto).
 final class SecureEnclaveCrypto: NSObject, DeviceCrypto {
+    static let tag = "aitrack-device-enc"
     private let key: SecureEnclave.P256.KeyAgreement.PrivateKey
 
-    init(tag: String = "aitrack-device-enc") throws {
-        if let saved = Keychain.read(tag), let k = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: saved) {
-            key = k
+    init(tag: String = SecureEnclaveCrypto.tag) throws {
+        if let saved = try Keychain.read(tag) {
+            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: saved)
         } else {
-            var error: Unmanaged<CFError>?
-            guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], &error) else {
-                throw error!.takeRetainedValue() as Error
-            }
-            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
-            Keychain.write(tag, key.dataRepresentation)
+            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl([.privateKeyUsage]))
+            try Keychain.write(tag, key.dataRepresentation)
         }
         super.init()
     }
@@ -58,6 +55,25 @@ final class SecureEnclaveCrypto: NSObject, DeviceCrypto {
         guard let pub = try? P256.Signing.PublicKey(x963Representation: swiftData(publicX963)),
               let sig = try? P256.Signing.ECDSASignature(rawRepresentation: swiftData(signature)) else { return false }
         return pub.isValidSignature(sig, for: swiftData(data))
+    }
+
+    func looseKey() -> LooseKey {
+        let made = P256.KeyAgreement.PrivateKey()
+        return LooseKey(half: kotlinBytes(made.rawRepresentation), publicX963: kotlinBytes(made.publicKey.x963Representation))
+    }
+
+    func looseAgree(half: KotlinByteArray, peerX963: KotlinByteArray) -> KotlinByteArray {
+        // Empty when one of them is no key: as with "agree".
+        guard let own = try? P256.KeyAgreement.PrivateKey(rawRepresentation: swiftData(half)),
+              let peer = try? P256.KeyAgreement.PublicKey(x963Representation: swiftData(peerX963)),
+              let secret = try? own.sharedSecretFromKeyAgreement(with: peer) else { return KotlinByteArray(size: 0) }
+        return kotlinBytes(secret.withUnsafeBytes { Data($0) })
+    }
+
+    func looseSign(half: KotlinByteArray, data: KotlinByteArray) -> KotlinByteArray {
+        guard let own = try? P256.Signing.PrivateKey(rawRepresentation: swiftData(half)),
+              let signature = try? own.signature(for: swiftData(data)) else { return KotlinByteArray(size: 0) }
+        return kotlinBytes(signature.rawRepresentation)
     }
 
     func random(size: Int32) -> KotlinByteArray {

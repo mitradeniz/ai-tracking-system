@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { PLACE_WHY, type PlaceWhy } from "@aitrack/core";
+import { FIRST_MARK, inPlace, MARK_KINDS, markCounts, nextMark, PLACE_WHY, type MarkKind, type Marks, type PlaceWhy } from "@aitrack/core";
 import { writePrivateAtomic } from "../store.ts";
 import { isSessionId } from "./hooks.ts";
 import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
@@ -81,6 +81,13 @@ export interface ProjectPatch {
   closeDone?: boolean;
 }
 
+/** What is known of the conversations one macOS user has. */
+export interface OtherUser {
+  sessions: Record<string, { sessionId: string; sessionProvider?: string }>;
+  taskSessions?: Record<string, Record<string, string>>;
+  sessionPrompts?: Record<string, { session: string; hash: string }>;
+}
+
 export interface ProjectRunners {
   /** Give the next ready task to a chat as soon as it is free. */
   autoDispatch: boolean;
@@ -108,6 +115,10 @@ export interface ProjectRunners {
   facts?: Fact[];
   /** Folders every chat of the project may use besides its working folder, one absolute path per line. */
   extraDirs?: string;
+  /** Its chats run as a macOS user of their own (chats-user.ts). Only the person sets it, at this computer. */
+  chatsUser?: true;
+  /** The conversations of the user that is not in use now: each user has its own, and they come back with it. */
+  otherUser?: OtherUser;
   /**
    * Tasks put first (by the manager or the person): automatic dispatch gives these to a free chat
    * that can take them before any other ready task, in this order. A task leaves the list when it starts.
@@ -136,6 +147,11 @@ export interface ProjectRunners {
    * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
    */
   closeDone?: boolean;
+  /**
+   * The numbers of what was said about the tasks (later, withPerson, phoneWords, firstUp), by task (core/marks.ts): by
+   * these the person's computers agree on it. A task with a number of which nothing is said: it was taken away.
+   */
+  said?: Partial<Record<MarkKind | "places", Record<string, number>>>;
 }
 
 /**
@@ -177,6 +193,8 @@ const MAX_FACTS = 40;
 const MAX_TASK_SESSIONS = 200;
 const MAX_SESSION_RECORDS = 300;
 export const MAX_FIRST_UP = 30;
+/** Of what was taken away the numbers of the newest are kept, of each kind. */
+const MAX_TAKEN_AWAY = 300;
 
 /** A task held back until a time: who said so, and why. */
 export interface Later {
@@ -206,15 +224,22 @@ export interface PlacedThere {
 /** The same fact in other words: letters and digits only, lower case. */
 const factKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+/**
+ * A record by a name that comes from elsewhere (a chat, a task, a conversation), as a copy of another one. It has no
+ * prototype: "__proto__" and "constructor" are names like any other, there only when somebody put them there.
+ */
+const byName = <T>(from?: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, from);
+
 /** Keeps the newest entries of a record built by insertion. */
 function keepLast<T>(record: Record<string, T>, max: number): Record<string, T> {
   const entries = Object.entries(record);
-  return entries.length > max ? Object.fromEntries(entries.slice(entries.length - max)) : record;
+  return entries.length > max ? byName(Object.fromEntries(entries.slice(entries.length - max))) : record;
 }
 
-interface RunnerFile {
+/** What is in the file; there the projects are an object by their key. */
+interface RunnerData {
   version: 1;
-  projects: Record<string, ProjectRunners>;
+  projects: Map<string, ProjectRunners>;
   /** How new chats start in every project without a template of its own. */
   newChat?: ChatRunner;
   /** At most this many chats at work on this computer, over all projects. Left out: only each project's own number counts. */
@@ -246,6 +271,7 @@ export function fromTemplate(template: ChatRunner, tool?: string): Partial<ChatR
 }
 
 export const DEFAULT_PROJECT_RUNNERS: ProjectRunners = { autoDispatch: false, maxConcurrent: 2, chats: {}, manager: { ...DEFAULT_MANAGER } };
+const newProject = (): ProjectRunners => ({ ...DEFAULT_PROJECT_RUNNERS, chats: byName(), manager: { ...DEFAULT_MANAGER } });
 
 /** Validates manager settings coming from the UI or from disk. */
 export function normalizeManager(input: unknown, base: ManagerSettings = DEFAULT_MANAGER): ManagerSettings {
@@ -356,9 +382,24 @@ function terminalApp(value: string | undefined): string | undefined {
   return value;
 }
 
+/** Read back as written; what is no conversation's id is left out. */
+function readOtherUser(input: unknown): OtherUser | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const o = input as Record<string, unknown>;
+  const entries = (v: unknown) => Object.entries(v && typeof v === "object" ? (v as Record<string, unknown>) : {}).map(([k, e]) => [k, (e && typeof e === "object" ? e : {}) as Record<string, unknown>] as const);
+  const id = (v: unknown): v is string => typeof v === "string" && isSessionId(v);
+  const sessions: OtherUser["sessions"] = byName();
+  for (const [chat, e] of entries(o.sessions)) if (id(e.sessionId)) sessions[chat] = { sessionId: e.sessionId, ...(typeof e.sessionProvider === "string" && { sessionProvider: e.sessionProvider }) };
+  const taskSessions: NonNullable<OtherUser["taskSessions"]> = byName();
+  for (const [chat, e] of entries(o.taskSessions)) taskSessions[chat] = byName(Object.fromEntries(Object.entries(e).filter((x): x is [string, string] => id(x[1]))));
+  const sessionPrompts: NonNullable<OtherUser["sessionPrompts"]> = byName();
+  for (const [chat, e] of entries(o.sessionPrompts)) if (id(e.session) && typeof e.hash === "string") sessionPrompts[chat] = { session: e.session, hash: e.hash };
+  return { sessions, ...(Object.keys(taskSessions).length && { taskSessions }), ...(Object.keys(sessionPrompts).length && { sessionPrompts }) };
+}
+
 function normalizeProject(input: unknown): ProjectRunners {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const chats: Record<string, ChatRunner> = {};
+  const chats: Record<string, ChatRunner> = byName();
   const raw = (o.chats && typeof o.chats === "object" ? o.chats : {}) as Record<string, unknown>;
   for (const [id, cfg] of Object.entries(raw)) {
     try {
@@ -381,21 +422,22 @@ function normalizeProject(input: unknown): ProjectRunners {
   } catch {
     manager = { ...DEFAULT_MANAGER };
   }
-  const sessionPrompts: Record<string, { session: string; hash: string }> = {};
+  const sessionPrompts: Record<string, { session: string; hash: string }> = byName();
   const seen = (o.sessionPrompts && typeof o.sessionPrompts === "object" ? o.sessionPrompts : {}) as Record<string, unknown>;
   for (const [id, v] of Object.entries(seen)) {
     const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
     if (typeof e.session === "string" && typeof e.hash === "string") sessionPrompts[id] = { session: e.session, hash: e.hash };
   }
   const strings = (v: unknown): Record<string, string> =>
-    Object.fromEntries(Object.entries(v && typeof v === "object" ? (v as Record<string, unknown>) : {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+    byName(Object.fromEntries(Object.entries(v && typeof v === "object" ? (v as Record<string, unknown>) : {}).filter((e): e is [string, string] => typeof e[1] === "string")));
   const promptSeen = strings(o.promptSeen);
-  const taskSessions: Record<string, Record<string, string>> = {};
+  const taskSessions: Record<string, Record<string, string>> = byName();
   for (const [agent, v] of Object.entries(o.taskSessions && typeof o.taskSessions === "object" ? (o.taskSessions as Record<string, unknown>) : {})) {
-    const map = Object.fromEntries(Object.entries(strings(v)).filter(([, id]) => isSessionId(id)));
+    const map = byName(Object.fromEntries(Object.entries(strings(v)).filter(([, id]) => isSessionId(id))));
     if (Object.keys(map).length) taskSessions[agent] = map;
   }
-  const sessionUsage: Record<string, SessionUsage> = {};
+  const otherUser = readOtherUser(o.otherUser);
+  const sessionUsage: Record<string, SessionUsage> = byName();
   for (const [id, v] of Object.entries(o.sessionUsage && typeof o.sessionUsage === "object" ? (o.sessionUsage as Record<string, unknown>) : {})) {
     const u = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
     const pick = (k: keyof SessionUsage) => (typeof u[k] === "number" && Number.isFinite(u[k]) ? { [k]: u[k] as number } : {});
@@ -410,7 +452,13 @@ function normalizeProject(input: unknown): ProjectRunners {
       at: typeof f.at === "string" ? f.at : new Date(0).toISOString(),
     }))
     .slice(-MAX_FACTS);
-  const firstUp = [...new Set((Array.isArray(o.firstUp) ? o.firstUp : []).filter((x): x is string => typeof x === "string" && x.trim() !== ""))].slice(0, MAX_FIRST_UP);
+  const said: NonNullable<ProjectRunners["said"]> = {};
+  for (const kind of [...MARK_KINDS, "places"] as const) {
+    const all = Object.entries((o.said as Record<string, unknown> | null | undefined)?.[kind] ?? {}).filter((e): e is [string, number] => Number.isSafeInteger(e[1]) && (e[1] as number) >= 0);
+    if (all.length) said[kind] = byName(Object.fromEntries(all));
+  }
+  // Two computers may each have put as many first as one may.
+  const firstUp = [...new Set((Array.isArray(o.firstUp) ? o.firstUp : []).filter((x): x is string => typeof x === "string" && x.trim() !== ""))].slice(0, said.firstUp ? undefined : MAX_FIRST_UP);
   return {
     autoDispatch: o.autoDispatch === true,
     maxConcurrent: Number.isInteger(max) && max >= 1 && max <= 10 ? max : DEFAULT_PROJECT_RUNNERS.maxConcurrent,
@@ -420,13 +468,15 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(Object.keys(promptSeen).length && { promptSeen }),
     ...(o.saving === true && { saving: true }),
     ...(o.closeDone === true && { closeDone: true }),
+    ...(o.chatsUser === true && { chatsUser: true as const }),
+    ...(otherUser && { otherUser }),
     ...(Object.keys(taskSessions).length && { taskSessions }),
     ...(Object.keys(sessionUsage).length && { sessionUsage }),
     ...(facts.length && { facts }),
     ...(typeof o.extraDirs === "string" && splitDirs(o.extraDirs).every((d) => path.isAbsolute(d)) && splitDirs(o.extraDirs).length && { extraDirs: splitDirs(o.extraDirs).join("\n") }),
     ...(firstUp.length && { firstUp }),
     ...(() => {
-      const later: Record<string, Later> = {};
+      const later: Record<string, Later> = byName();
       for (const [task, v] of Object.entries(o.later && typeof o.later === "object" ? (o.later as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
         if (typeof e.at !== "string" || Number.isNaN(Date.parse(e.at))) continue;
@@ -435,7 +485,7 @@ function normalizeProject(input: unknown): ProjectRunners {
       return Object.keys(later).length ? { later } : {};
     })(),
     ...(() => {
-      const withPerson: Record<string, WithPerson> = {};
+      const withPerson: Record<string, WithPerson> = byName();
       for (const [task, v] of Object.entries(o.withPerson && typeof o.withPerson === "object" ? (o.withPerson as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
         if (typeof e.agent !== "string" || !e.agent || typeof e.since !== "string" || Number.isNaN(Date.parse(e.since))) continue;
@@ -444,7 +494,7 @@ function normalizeProject(input: unknown): ProjectRunners {
       return Object.keys(withPerson).length ? { withPerson } : {};
     })(),
     ...(() => {
-      const placed: Record<string, PlacedThere> = {};
+      const placed: Record<string, PlacedThere> = byName();
       for (const [task, v] of Object.entries(o.placed && typeof o.placed === "object" ? (o.placed as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Partial<PlacedThere>;
         if (e.why && PLACE_WHY.includes(e.why)) placed[task] = { why: e.why, ...(typeof e.computer === "string" && { computer: e.computer }) };
@@ -454,10 +504,10 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(() => {
       const all = o.phoneWords && typeof o.phoneWords === "object" ? Object.entries(o.phoneWords as Record<string, unknown>) : [];
       // One whose time cannot be read still came from a phone.
-      return all.length ? { phoneWords: Object.fromEntries(all.map(([task, at]) => [task, typeof at === "string" ? at : ""])) } : {};
+      return all.length ? { phoneWords: byName(Object.fromEntries(all.map(([task, at]) => [task, typeof at === "string" ? at : ""]))) } : {};
     })(),
     ...(() => {
-      const unheard: Record<string, Unheard> = {};
+      const unheard: Record<string, Unheard> = byName();
       for (const [task, v] of Object.entries(o.unheard && typeof o.unheard === "object" ? (o.unheard as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Partial<Unheard>;
         if (typeof e.agent !== "string" || typeof e.run !== "string" || typeof e.text !== "string") continue;
@@ -472,11 +522,15 @@ function normalizeProject(input: unknown): ProjectRunners {
         return {};
       }
     })(),
+    ...(Object.keys(said).length && { said }),
   };
 }
 
 export class RunnerStore {
-  private data: RunnerFile = { version: 1, projects: {} };
+  private data: RunnerData = { version: 1, projects: new Map() };
+
+  /** Something was said about a task here, or taken away: not when it came from another computer. */
+  onSaid: (key: string) => void = () => undefined;
 
   constructor(readonly dataDir: string) {}
 
@@ -487,8 +541,7 @@ export class RunnerStore {
   async load(): Promise<void> {
     try {
       const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown; atOnce?: unknown };
-      const projects: Record<string, ProjectRunners> = {};
-      for (const [key, value] of Object.entries(raw.projects ?? {})) projects[key] = normalizeProject(value);
+      const projects = new Map(Object.entries(raw.projects ?? {}).map(([key, value]) => [key, normalizeProject(value)] as const));
       let newChat: ChatRunner | undefined;
       try {
         newChat = raw.newChat && typeof raw.newChat === "object" ? normalizeNewChat(raw.newChat) : undefined;
@@ -498,27 +551,27 @@ export class RunnerStore {
       const atOnce = atOnceOf(raw.atOnce);
       this.data = { version: 1, projects, ...(newChat && { newChat }), ...(atOnce && { atOnce }) };
     } catch {
-      this.data = { version: 1, projects: {} };
+      this.data = { version: 1, projects: new Map() };
     }
   }
 
   project(key: string): ProjectRunners {
-    const p = this.data.projects[key];
-    return p ? { ...p, chats: { ...p.chats }, manager: { ...p.manager } } : { ...DEFAULT_PROJECT_RUNNERS, chats: {}, manager: { ...DEFAULT_MANAGER } };
+    const p = this.data.projects.get(key);
+    return p ? { ...p, chats: byName(p.chats), manager: { ...p.manager } } : newProject();
   }
 
   chat(key: string, agentId: string): ChatRunner {
-    return this.data.projects[key]?.chats[agentId] ?? { ...DEFAULT_RUNNER };
+    return this.data.projects.get(key)?.chats[agentId] ?? { ...DEFAULT_RUNNER };
   }
 
   async setChat(key: string, agentId: string, runner: ChatRunner): Promise<void> {
-    const p = (this.data.projects[key] ??= { ...DEFAULT_PROJECT_RUNNERS, chats: {}, manager: { ...DEFAULT_MANAGER } });
+    const p = this.entry(key);
     p.chats[agentId] = runner;
     await this.save();
   }
 
   async setManager(key: string, patch: unknown): Promise<ManagerSettings> {
-    const p = (this.data.projects[key] ??= { ...DEFAULT_PROJECT_RUNNERS, chats: {}, manager: { ...DEFAULT_MANAGER } });
+    const p = this.entry(key);
     p.manager = normalizeManager(patch, p.manager);
     await this.save();
     return { ...p.manager };
@@ -550,7 +603,7 @@ export class RunnerStore {
   /** Why a task is where it is; "open": the tasks of which that is still worth knowing. */
   async setPlaced(key: string, task: string, placed: PlacedThere, open: (task: string) => boolean): Promise<void> {
     const p = this.entry(key);
-    p.placed = { ...Object.fromEntries(Object.entries(p.placed ?? {}).filter(([id]) => open(id))), [task]: placed };
+    p.placed = byName({ ...Object.fromEntries(Object.entries(p.placed ?? {}).filter(([id]) => open(id))), [task]: placed });
     await this.save();
   }
 
@@ -569,12 +622,12 @@ export class RunnerStore {
 
   /** The person's templates for new chats: this project's, and the one for all projects. */
   newChat(key: string): { project?: ChatRunner; all?: ChatRunner } {
-    return { project: this.data.projects[key]?.newChat, all: this.data.newChat };
+    return { project: this.data.projects.get(key)?.newChat, all: this.data.newChat };
   }
 
   /** The template a new chat of this project starts from, if the person set one. */
   templateFor(key: string): ChatRunner | undefined {
-    return this.data.projects[key]?.newChat ?? this.data.newChat;
+    return this.data.projects.get(key)?.newChat ?? this.data.newChat;
   }
 
   /** Sets or clears (null) the template for new chats of this project, or of all projects. */
@@ -592,12 +645,14 @@ export class RunnerStore {
   }
 
   private entry(key: string): ProjectRunners {
-    return (this.data.projects[key] ??= { ...DEFAULT_PROJECT_RUNNERS, chats: {}, manager: { ...DEFAULT_MANAGER } });
+    let p = this.data.projects.get(key);
+    if (!p) this.data.projects.set(key, (p = newProject()));
+    return p;
   }
 
   /** The session prompt a chat's conversation has read, if the tracker knows it. */
   sessionPrompt(key: string, agentId: string, session?: string): { session: string; hash: string } | undefined {
-    const p = this.data.projects[key];
+    const p = this.data.projects.get(key);
     const hash = session ? p?.promptSeen?.[session] : undefined;
     if (session && hash) return { session, hash };
     return p?.sessionPrompts?.[agentId];
@@ -607,8 +662,8 @@ export class RunnerStore {
     const p = this.entry(key);
     const cur = p.sessionPrompts?.[agentId];
     if (cur && cur.session === session && cur.hash === hash && p.promptSeen?.[session] === hash) return;
-    p.sessionPrompts = { ...p.sessionPrompts, [agentId]: { session, hash } };
-    const seen = { ...p.promptSeen };
+    p.sessionPrompts = byName({ ...p.sessionPrompts, [agentId]: { session, hash } });
+    const seen = byName(p.promptSeen);
     delete seen[session];
     seen[session] = hash;
     p.promptSeen = keepLast(seen, MAX_SESSION_RECORDS);
@@ -617,16 +672,16 @@ export class RunnerStore {
 
   /** The conversation a chat had for a task, if the tracker knows it. */
   taskSession(key: string, agentId: string, task: string): string | undefined {
-    return this.data.projects[key]?.taskSessions?.[agentId]?.[task];
+    return this.data.projects.get(key)?.taskSessions?.[agentId]?.[task];
   }
 
   async setTaskSession(key: string, agentId: string, task: string, session: string): Promise<void> {
     const p = this.entry(key);
-    const mine = { ...p.taskSessions?.[agentId] };
+    const mine = byName(p.taskSessions?.[agentId]);
     if (mine[task] === session) return;
     delete mine[task];
     mine[task] = session;
-    p.taskSessions = { ...p.taskSessions, [agentId]: keepLast(mine, MAX_TASK_SESSIONS) };
+    p.taskSessions = byName({ ...p.taskSessions, [agentId]: keepLast(mine, MAX_TASK_SESSIONS) });
     await this.save();
   }
 
@@ -635,12 +690,12 @@ export class RunnerStore {
     const p = this.entry(key);
     if (!p.taskSessions?.[agentId] && !p.sessionPrompts?.[agentId]) return;
     if (p.taskSessions) {
-      const rest = { ...p.taskSessions };
+      const rest = byName(p.taskSessions);
       delete rest[agentId];
       p.taskSessions = rest;
     }
     if (p.sessionPrompts) {
-      const rest = { ...p.sessionPrompts };
+      const rest = byName(p.sessionPrompts);
       delete rest[agentId];
       p.sessionPrompts = rest;
     }
@@ -651,43 +706,43 @@ export class RunnerStore {
     const p = this.entry(key);
     const mine = p.taskSessions?.[agentId];
     if (!mine || !(task in mine)) return;
-    const rest = { ...mine };
+    const rest = byName(mine);
     delete rest[task];
-    p.taskSessions = { ...p.taskSessions, [agentId]: rest };
+    p.taskSessions = byName({ ...p.taskSessions, [agentId]: rest });
     await this.save();
   }
 
   /** Tasks put first, in order. */
   firstUp(key: string): string[] {
-    return [...(this.data.projects[key]?.firstUp ?? [])];
+    return [...(this.data.projects.get(key)?.firstUp ?? [])];
   }
 
   /** Tasks held back until a time. */
   later(key: string): Record<string, Later> {
-    return { ...(this.data.projects[key]?.later ?? {}) };
+    return byName(this.data.projects.get(key)?.later);
   }
 
   /** Holds a task back until a time, or (null) lets it go. */
   async setLater(key: string, task: string, later: Later | null): Promise<void> {
     const p = this.entry(key);
-    const all = { ...(p.later ?? {}) };
+    const all = byName(p.later);
     if (later) all[task] = later;
     else if (task in all) delete all[task];
     else return;
     if (Object.keys(all).length) p.later = all;
     else delete p.later;
-    await this.save();
+    await this.saidNow(key, "later", [task]);
   }
 
   /** Tasks the person works on with their chat themselves. */
   withPerson(key: string): Record<string, WithPerson> {
-    return { ...(this.data.projects[key]?.withPerson ?? {}) };
+    return byName(this.data.projects.get(key)?.withPerson);
   }
 
   /** The person works on a task with its chat themselves, or (null) hands it back to the manager. */
   async setWithPerson(key: string, task: string, value: WithPerson | null): Promise<boolean> {
     const p = this.entry(key);
-    const all = { ...(p.withPerson ?? {}) };
+    const all = byName(p.withPerson);
     if (value) {
       if (all[task]?.agent === value.agent && (all[task].kept || !value.kept)) return false;
       all[task] = value;
@@ -695,38 +750,39 @@ export class RunnerStore {
     else return false;
     if (Object.keys(all).length) p.withPerson = all;
     else delete p.withPerson;
-    await this.save();
+    await this.saidNow(key, "withPerson", [task]);
     return true;
   }
 
   /** Tasks whose newest words from the person came from a phone without their fingerprint. */
   phoneWords(key: string): Record<string, string> {
-    return { ...(this.data.projects[key]?.phoneWords ?? {}) };
+    return byName(this.data.projects.get(key)?.phoneWords);
   }
 
   /** Notes that they did (when), or (null) that the person has said something since that counts in full. */
   async setPhoneWords(key: string, tasks: string[], at: string | null): Promise<void> {
     const p = this.entry(key);
-    const all = { ...(p.phoneWords ?? {}) };
-    if (at === null && !tasks.some((t) => t in all)) return;
+    const all = byName(p.phoneWords);
+    if (at === null) tasks = tasks.filter((t) => t in all);
+    if (!tasks.length) return;
     for (const task of tasks) {
       if (at === null) delete all[task];
       else all[task] = at;
     }
     if (Object.keys(all).length) p.phoneWords = all;
     else delete p.phoneWords;
-    await this.save();
+    await this.saidNow(key, "phoneWords", tasks);
   }
 
   /** What chats in Terminal windows were given and have not taken yet, by task. */
   unheard(key: string): Record<string, Unheard> {
-    return { ...(this.data.projects[key]?.unheard ?? {}) };
+    return byName(this.data.projects.get(key)?.unheard);
   }
 
   /** Notes what a chat is given for a task, or (null) that it has taken it. */
   async setUnheard(key: string, task: string, value: Unheard | null): Promise<void> {
     const p = this.entry(key);
-    const all = { ...(p.unheard ?? {}) };
+    const all = byName(p.unheard);
     if (value) all[task] = value;
     else if (task in all) delete all[task];
     else return;
@@ -740,21 +796,109 @@ export class RunnerStore {
     const p = this.entry(key);
     const before = p.firstUp ?? [];
     if (before.length === list.length && before.every((x, i) => x === list[i])) return list;
+    const gone = before.filter((x) => !list.includes(x));
+    // One that only left the list says nothing about the others: they keep their places, and what another computer says of them.
+    const less = before.filter((x) => list.includes(x)).join("\n") === list.join("\n");
+    const places = byName(p.said?.places);
+    (less ? before : list).forEach((x, i) => (places[x] = less ? (places[x] ?? i) : i));
+    for (const x of gone) delete places[x];
     if (list.length) p.firstUp = list;
     else delete p.firstUp;
-    await this.save();
+    p.said = { ...p.said, places };
+    await this.saidNow(key, "firstUp", less ? gone : [...gone, ...list]);
     return list;
+  }
+
+  /** These tasks have a new mark of a kind here, or lost it: written down with its number, and told. */
+  private async saidNow(key: string, kind: MarkKind, tasks: string[]): Promise<void> {
+    const p = this.entry(key);
+    const all = byName(p.said?.[kind]);
+    for (const task of tasks) all[task] = nextMark(all[task]);
+    this.keepNumbers(p, kind, all);
+    await this.save();
+    this.onSaid(key);
+  }
+
+  private keepNumbers(p: ProjectRunners, kind: MarkKind, all: Record<string, number>): void {
+    const says = kind === "firstUp" ? new Set(p.firstUp) : new Set(Object.keys(p[kind] ?? {}));
+    // The same ones on every computer, so that they do not give each other back what one of them forgot.
+    const gone = Object.entries(all).filter(([task]) => !says.has(task)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    for (const [task] of gone.slice(MAX_TAKEN_AWAY)) delete all[task];
+    p.said = { ...p.said, [kind]: all };
+  }
+
+  /** What is said about the tasks of a project, and what was taken away, with their numbers. */
+  marks(key: string): Marks {
+    const p = this.data.projects.get(key);
+    const of = <T>(kind: MarkKind, values: Record<string, T>) => {
+      const numbers = byName(p?.said?.[kind]);
+      return [
+        ...Object.entries(values).map(([task, v]) => ({ task, n: numbers[task] ?? FIRST_MARK, v })),
+        ...Object.entries(numbers).flatMap(([task, n]) => (task in values ? [] : [{ task, n, v: null }])),
+      ];
+    };
+    const places = byName(p?.said?.places);
+    return {
+      later: of("later", byName(p?.later)),
+      withPerson: of("withPerson", byName(p?.withPerson)),
+      phoneWords: of("phoneWords", byName(p?.phoneWords)),
+      firstUp: of("firstUp", byName(Object.fromEntries((p?.firstUp ?? []).map((task, i) => [task, places[task] ?? i])))),
+    };
+  }
+
+  /**
+   * Takes what another computer says about the tasks, where it counts more than what is known here. Returns the tasks of
+   * which something else is said now, by kind.
+   */
+  async takeMarks(key: string, theirs: Marks): Promise<Record<MarkKind, string[]>> {
+    const ours = this.marks(key);
+    const changed: Record<MarkKind, string[]> = { later: [], withPerson: [], phoneWords: [], firstUp: [] };
+    let some = false;
+    const take = <K extends MarkKind>(kind: K): void => {
+      const known = new Map<string, Marks[K][number]>(ours[kind].map((m) => [m.task, m]));
+      const p = this.data.projects.get(key);
+      const numbers = byName(p?.said?.[kind]);
+      let any = false;
+      for (const m of theirs[kind] as Array<Marks[K][number]>) {
+        const before = known.get(m.task);
+        if (!markCounts<K>(m, before)) continue;
+        known.set(m.task, m);
+        numbers[m.task] = m.n;
+        any = true;
+        if (JSON.stringify(m.v) !== JSON.stringify(before?.v ?? null)) changed[kind].push(m.task);
+      }
+      if (any) {
+        const entry = this.entry(key);
+        const had = Object.keys(entry.said?.[kind] ?? {}).length;
+        const says = [...known.values()].filter((m) => m.v !== null);
+        if (kind === "firstUp") {
+          const first = says as Array<{ task: string; n: number; v: number }>;
+          entry.firstUp = inPlace(first);
+          entry.said = { ...entry.said, places: byName(Object.fromEntries(first.map((m) => [m.task, m.v]))) };
+          if (!first.length) delete entry.firstUp;
+        } else {
+          (entry as unknown as Record<string, unknown>)[kind] = byName(Object.fromEntries(says.map((m) => [m.task, m.v])));
+          if (!says.length) delete entry[kind as "later"];
+        }
+        this.keepNumbers(entry, kind, numbers);
+        // What was taken away long ago, and is forgotten here again at once, is nothing to write down.
+        some ||= changed[kind].length > 0 || had < MAX_TAKEN_AWAY;
+      }
+    };
+    for (const kind of MARK_KINDS) take(kind);
+    if (some) await this.save();
+    return changed;
   }
 
   /** What the CLI last reported for a whole conversation. */
   sessionUsage(key: string, session: string): SessionUsage | undefined {
-    return this.data.projects[key]?.sessionUsage?.[session];
+    return this.data.projects.get(key)?.sessionUsage?.[session];
   }
 
   async setSessionUsage(key: string, session: string, usage: SessionUsage): Promise<void> {
     if (!Object.keys(usage).length) return;
     const p = this.entry(key);
-    const all = { ...p.sessionUsage };
+    const all = byName(p.sessionUsage);
     delete all[session];
     all[session] = usage;
     p.sessionUsage = keepLast(all, MAX_SESSION_RECORDS);
@@ -762,7 +906,7 @@ export class RunnerStore {
   }
 
   facts(key: string): Fact[] {
-    return [...(this.data.projects[key]?.facts ?? [])];
+    return [...(this.data.projects.get(key)?.facts ?? [])];
   }
 
   /** Adds what a chat checked; the same fact again moves to the end with the new date. Returns how many were new. */
@@ -796,6 +940,30 @@ export class RunnerStore {
     return this.facts(key);
   }
 
+  /** Whether the project's chats run as their own user. Each user's conversations are its own: they change places. */
+  async setChatsUser(key: string, on: boolean): Promise<void> {
+    const p = this.entry(key);
+    if ((p.chatsUser === true) === on) return;
+    const back = p.otherUser;
+    const sessions: OtherUser["sessions"] = byName();
+    for (const [id, chat] of Object.entries(p.chats)) {
+      if (chat.sessionId) sessions[id] = { sessionId: chat.sessionId, ...(chat.sessionProvider && { sessionProvider: chat.sessionProvider }) };
+      const { sessionId: _s, sessionProvider: _p, ...rest } = chat;
+      const was = back?.sessions[id];
+      // A chat that has another CLI by now cannot go on with it.
+      const fits = was && (!was.sessionProvider || was.sessionProvider === chat.provider);
+      p.chats[id] = { ...rest, ...(fits && (was as Pick<ChatRunner, "sessionId" | "sessionProvider">)) };
+    }
+    p.otherUser = { sessions, ...(p.taskSessions && { taskSessions: p.taskSessions }), ...(p.sessionPrompts && { sessionPrompts: p.sessionPrompts }) };
+    if (back?.taskSessions) p.taskSessions = back.taskSessions;
+    else delete p.taskSessions;
+    if (back?.sessionPrompts) p.sessionPrompts = back.sessionPrompts;
+    else delete p.sessionPrompts;
+    if (on) p.chatsUser = true;
+    else delete p.chatsUser;
+    await this.save();
+  }
+
   async setSession(key: string, agentId: string, sessionId: string | undefined): Promise<void> {
     const current = this.chat(key, agentId);
     if (current.sessionId === sessionId || (sessionId !== undefined && !isSessionId(sessionId))) return;
@@ -808,6 +976,6 @@ export class RunnerStore {
   }
 
   private async save(): Promise<void> {
-    await writePrivateAtomic(this.file, JSON.stringify(this.data, null, 2) + "\n");
+    await writePrivateAtomic(this.file, JSON.stringify({ ...this.data, projects: Object.fromEntries(this.data.projects) }, null, 2) + "\n");
   }
 }

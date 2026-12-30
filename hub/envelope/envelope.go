@@ -42,7 +42,7 @@ const (
 	TypeRemove = "project.remove"
 )
 
-var types = map[string]bool{TypeAuth: true, TypeCmd: true, TypeTrust: true, TypeRevoke: true, TypeRemove: true}
+var types = map[string]bool{TypeAuth: true, TypeCmd: true, TypeTrust: true, TypeRevoke: true, TypeRemove: true, TypeVaultRelease: true, TypeVaultFill: true, TypeVaultUnlock: true, TypeVaultRead: true, TypeVaultRemove: true}
 
 var (
 	kidPattern = regexp.MustCompile(`^d_[A-Za-z0-9_-]{22}$`)

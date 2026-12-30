@@ -18,6 +18,7 @@ import {
   lastQuestion,
   leftThere,
   MANAGER_LAST,
+  MOST_WATCHED,
   needsPerson,
   onlyPersonGives,
   PHONE_LIMITS,
@@ -26,16 +27,21 @@ import {
   serializeBoard,
   shownAs,
   stoppedBy,
+  talksWithChat,
   WAITING_FOR_REPLY,
   waitsForTasks,
   waitsThere,
+  watching,
   windowAnswer,
   WINDOW_ANSWER,
   WINDOW_ASKS,
+  withWatch,
   type Asked,
   type Board,
   type ChatsDoc,
   type CommandAction,
+  type Kept,
+  type Marks,
   type PersonAsk,
   type PersonNeed,
   type PhoneAway,
@@ -58,7 +64,7 @@ export interface BoardState {
   project: ProjectFile;
   board: Board;
   /** "lead": only when this computer does not manage the project. "asks": what the chats on the others ask (asks.ts). */
-  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks" | "away" | "computers" | "together">;
+  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks" | "watches" | "away" | "computers" | "together">;
   manager: Pick<ManagerState, "settings" | "log" | "left">;
   /** The person just asked the task's chat how it goes: it is left alone while they read the answer. */
   glancing?: (task: string) => boolean;
@@ -66,6 +72,10 @@ export interface BoardState {
   windowAsks?: (agent: string) => WindowQuestion | undefined;
   /** The commands this computer takes (its policy). Left out: the ones it knows. */
   allow?: readonly CommandAction[];
+  /** What was said about the tasks, for the person's other computers (marks.ts). */
+  marks?: Marks;
+  /** What the project's manager keeps, for them too (kept.ts). */
+  kept?: Kept;
 }
 
 /** One entry of "waiting", with what it was made from: an answer to its id is about that, and only that. */
@@ -357,7 +367,7 @@ const managerHere = (state: BoardState): BoardState["manager"] | undefined => (s
 
 /** What waits for the person here and the tasks they are about, before they become a document. */
 function worked(state: BoardState) {
-  const snaps = new Map(serializeBoard(state.board).tasks.map((s) => [s.id, s]));
+  const snaps = new Map(serializeBoard(state.board).tasks.map((s) => [s.id, withWatch(s, state.runners.watches?.[s.id])]));
   const times = new Map<string, Asked>();
   const askedOf = (view: TaskView): Asked => {
     const known = times.get(view.task.id) ?? askedAt(view.runtime.history);
@@ -428,10 +438,29 @@ export function chatsDoc(state: BoardState): ChatsDoc {
         const answer = view.status !== "failed" && commandsFor(state, view, theirs).includes("task.answer");
         const manager = answer && notForManager(state, view.task.id, now) === undefined;
         const last = manager ? words(lastOfChat(view.runtime.history), MANAGER_LAST).text : "";
-        return { id: view.task.id, status: view.status, ...(agent && { agent }), ...(at && { at }), ...(answer && { answer }), ...(manager && { manager, ...(last && { last }) }) };
+        const watching = watchOf(state, view);
+        return { id: view.task.id, status: view.status, ...(agent && { agent }), ...(at && { at }), ...(answer && { answer }), ...(manager && { manager, ...(last && { last }) }), ...(watching && { watching }) };
       }),
     waiting: waiting.map(({ entry: { choices, ...entry } }) => ({ ...entry, ...(choices && !entry.strong && { choices }) })),
+    ...(state.marks && { marks: state.marks }),
+    ...(state.kept && { kept: state.kept }),
   };
+}
+
+/** What the chat of a task watches, here or by the word of the computer it is on, and until when. */
+function watchOf(state: BoardState, view: TaskView): { what: string; until?: string } | undefined {
+  if (view.status !== "in_progress") return undefined;
+  if (view.runtime.computer !== undefined) {
+    const there = state.runners.watches?.[view.task.id];
+    return there && { what: there.what, ...(there.until && { until: there.until }) };
+  }
+  const agent = view.runtime.agent ?? view.task.agent;
+  const w = state.runners.windows.find((x) => x.agent === agent && x.task === view.task.id)?.watch;
+  // Without a window only its own words say so, and not until when.
+  const said = /^Watching:\s*([^\n]*)/.exec(view.runtime.lastMessage ?? "")?.[1];
+  if (!w && said === undefined) return undefined;
+  const what = words(w?.what ?? said!.replace(/ \(until \d\d:\d\d\)[\s\S]*$/, ""), MOST_WATCHED).text || "what it started";
+  return { what, ...(w && { until: w.until }) };
 }
 
 /** What waits, with what the chats on other computers ask and the manager here does not answer, oldest first. */
@@ -470,13 +499,15 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const inWay = view.status === "ready" ? runners.together?.waits[view.task.id] : undefined;
       const waitsFor = inWay?.why === "paths" ? [inWay.task] : waitsForTasks(s) ?? (view.status === "waiting" ? view.reasons.flatMap((r) => (r.kind === "dependency" ? [r.task] : [])) : []);
       const reason = view.status === "blocked" || view.status === "failed" ? one(view.runtime.reason, PHONE_LIMITS.reason) : "";
-      const last = one(lastOfChat(view.runtime.history), open ? PHONE_LIMITS.last : PHONE_LIMITS.lastClosed);
+      const last = one(lastOfChat(view.runtime.history) ?? (s.elsewhere && watching(s) ? s.lastMessage! : undefined), open ? PHONE_LIMITS.last : PHONE_LIMITS.lastClosed);
       const at = iso(view.runtime.updatedAt);
       const held = runners.settings.later?.[view.task.id];
       const until = iso(held?.at);
       const note = one(held?.note, PHONE_LIMITS.reason);
       const away = awayOf(state, view);
       const can = commandsFor(state, view, waiting);
+      const yours = talksWithChat({ planned: new Map([[view.task.id, view.task.agent]]), withPerson: runners.settings.withPerson }, s);
+      const watched = watchOf(state, view);
       return {
         id: view.task.id,
         title: one(view.task.title, PHONE_LIMITS.title),
@@ -488,6 +519,8 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         ...(reason && { reason }),
         ...(last && { last }),
         ...(at && { at }),
+        ...(yours && { withPerson: { agent: yours.agent, since: iso(yours.since) ?? new Date(0).toISOString(), ...(yours.kept && { kept: true as const }) } }),
+        ...(watched && { watching: watched }),
         ...(held && until && Date.parse(until) > now && { later: { at: until, by: held.by, ...(note && { note }) } }),
         ...(away.length && { away }),
         ...(can.length && { can }),

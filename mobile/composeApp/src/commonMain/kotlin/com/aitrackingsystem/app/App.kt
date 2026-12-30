@@ -71,9 +71,8 @@ import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 
-enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers }
+enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -158,6 +157,14 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     var task by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(given.opening) {
         given.opening?.let {
+            if (it == Opening.Vault) {
+                sought = null
+                // What the person was writing there stays; the vault says on that page, too, that something waits.
+                if (!written.vault.holds) written.vault.clear()
+                way = listOf(Place.Home, Place.Vault)
+                given.opened()
+                return@let
+            }
             model.select(it.project)
             sought = it.request
             task = it.task.orEmpty()
@@ -168,6 +175,13 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     var stopping by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val drafts = rememberSaveable(saver = mapSaver({ it.toMap() }, { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (k, v) -> put(k, v as String) } } })) { mutableStateMapOf<String, String>() }
     val talk = rememberSaveable(written, saver = written.saver) { written }
+    // Also from other pages of the app: the words of a kit and a half written password do not wait for the person for ever. By the clock.
+    LaunchedEffect(written.vault.holds) {
+        while (written.vault.holds) {
+            delay(1000)
+            written.vault.aged(nowMillis())
+        }
+    }
     val scope = rememberCoroutineScope()
     val desk = Desk(model, drafts, scope, ::go, open = { p, t -> model.select(p); task = t; go(Place.Task) }, stop = { stopping = ArrayList(it) })
     if (stopping.isNotEmpty()) StopSheet(state, stopping, { stopping = emptyList() }) { scope.launch { model.stopAll(it) } }
@@ -185,7 +199,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     @Composable
     fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk, sought) { sought = null } }
     Column(Modifier.fillMaxSize()) {
-        if (state.away != null && here != Place.Home) AwayLine(state)
+        // The vault works without the computer, and says itself how it stands with the hub.
+        if (state.away != null && here != Place.Home && here != Place.Vault) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
@@ -199,8 +214,13 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Access -> if (project != null) AccessScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }, {
+                    // Straight to the page and the words, unless the vault has to say first what is missing for it.
+                    if (model.vault?.view?.value?.let { it.unsure && it.signer && !it.signerUsed } == true) written.vault.page = VaultPages.Page.Kit
+                    go(Place.Vault)
+                }) { back() }
                 Place.Computers -> ComputersScreen(state, model) { back() }
+                Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings) }) { back() } } ?: HomeScreen(state, desk)
             }
         }
         // The keyboard takes the bar's place.
@@ -308,7 +328,7 @@ private fun askedText(action: String) = when (action) {
     else -> Res.string.asked_other
 }
 
-private fun noticeText(say: Say) = when (say) {
+internal fun noticeText(say: Say) = when (say) {
     Say.HttpsOnly -> Res.string.say_https
     Say.NotACode -> Res.string.say_not_a_code
     Say.OwnCode -> Res.string.say_own_code
@@ -370,5 +390,40 @@ private fun noticeText(say: Say) = when (say) {
     Say.ProjectShared -> Res.string.say_project_shared
     Say.HubOld -> Res.string.say_hub_old
     Say.Invalid -> Res.string.say_invalid
+    Say.VaultSoftKey -> Res.string.say_vault_soft_key
+    Say.VaultLocked -> Res.string.say_vault_locked
+    Say.VaultNoSigner -> Res.string.say_vault_no_signer
+    Say.VaultSignerUsed -> Res.string.say_vault_signer_used
+    Say.VaultChanged -> Res.string.say_vault_changed
+    Say.VaultBroken -> Res.string.say_vault_broken
+    Say.VaultNotKept -> Res.string.say_vault_not_kept
+    Say.VaultWordsGone -> Res.string.say_vault_words_gone
+    Say.VaultThere -> Res.string.say_vault_there
+    Say.VaultUnsure -> Res.string.say_vault_unsure
+    Say.VaultTooLong -> Res.string.say_vault_too_long
+    Say.VaultNoRoom -> Res.string.say_vault_no_room
+    Say.VaultNoKit -> Res.string.say_vault_no_kit
+    Say.VaultWrongWords -> Res.string.say_vault_wrong_words
+    Say.VaultOldKit -> Res.string.say_vault_old_kit
+    Say.VaultOldHistory -> Res.string.say_vault_old_history
+    Say.VaultNoMemory -> Res.string.say_vault_no_memory
+    Say.VaultNoPhone -> Res.string.say_vault_no_phone
+    Say.VaultPhoneIn -> Res.string.say_vault_phone_in
+    Say.VaultPhoneThere -> Res.string.say_vault_phone_there
+    Say.VaultPhonesFull -> Res.string.say_vault_phones_full
+    Say.VaultProofBad -> Res.string.say_vault_proof_bad
+    Say.VaultNoProof -> Res.string.say_vault_no_proof
+    Say.VaultNotLetIn -> Res.string.say_vault_not_let_in
+    Say.VaultOtherVault -> Res.string.say_vault_other_vault
+    Say.VaultNotJoined -> Res.string.say_vault_not_joined
+    Say.VaultIsIn -> Res.string.say_vault_is_in
+    Say.VaultNoJoin -> Res.string.say_vault_no_join
+    Say.VaultServiceOut -> Res.string.say_vault_service_out
+    Say.VaultRules -> Res.string.say_vault_rules
+    Say.VaultSameTitle -> Res.string.say_vault_same_title
+    Say.VaultAskGone -> Res.string.say_vault_ask_gone
+    Say.VaultNotForForm -> Res.string.say_vault_not_for_form
+    Say.VaultAskRefused -> Res.string.say_vault_ask_refused
+    Say.VaultServiceSilent -> Res.string.say_vault_service_silent
     Say.Failed -> Res.string.say_failed
 }

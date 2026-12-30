@@ -251,28 +251,29 @@ export function clearAutoModeCache(): void {
 }
 
 /** `claude --help` of this binary, or another help ("" when it cannot be read). Cached for ten minutes per binary. */
-function claudeHelp(file: string, envPath: string, args = ["--help"]): Promise<string> {
-  const key = [file, ...args].join("\0");
+function claudeHelp(file: string, envPath: string, args = ["--help"], through: string[] = []): Promise<string> {
+  const key = [...through, file, ...args].join("\0");
   const hit = helpCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
-  const value = output(file, args, envPath, 10_000).then((out) => out ?? "");
+  const [program, ...rest] = [...through, file, ...args];
+  const value = output(program!, rest, envPath, 10_000).then((out) => out ?? "");
   helpCache.set(key, { at: Date.now(), value });
   return value;
 }
 
-/** Whether this Claude Code binary has auto mode. */
-export async function claudeHasAutoMode(file: string, envPath: string): Promise<boolean> {
-  return helpHasAutoMode(await claudeHelp(file, envPath));
+/** Whether this Claude Code binary has auto mode. "through": what starts it, for the chats' own user. */
+export async function claudeHasAutoMode(file: string, envPath: string, through?: string[]): Promise<boolean> {
+  return helpHasAutoMode(await claudeHelp(file, envPath, undefined, through));
 }
 
 /** Whether this Codex takes a permission profile, which can name single files; an older one would pass over it silently. */
-export async function codexHasProfiles(file: string, envPath: string): Promise<boolean> {
-  return (await claudeHelp(file, envPath, ["sandbox", "--help"])).includes("--permission-profile");
+export async function codexHasProfiles(file: string, envPath: string, through?: string[]): Promise<boolean> {
+  return (await claudeHelp(file, envPath, ["sandbox", "--help"], through)).includes("--permission-profile");
 }
 
 /** Whether this Claude Code binary has an option (e.g. "--include-partial-messages"), as its help lists it. */
-export async function claudeHasOption(file: string, envPath: string, option: string): Promise<boolean> {
-  const help = await claudeHelp(file, envPath);
+export async function claudeHasOption(file: string, envPath: string, option: string, through?: string[]): Promise<boolean> {
+  const help = await claudeHelp(file, envPath, undefined, through);
   return new RegExp(`(^|\\s)${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|,|=|$)`, "m").test(help);
 }
 

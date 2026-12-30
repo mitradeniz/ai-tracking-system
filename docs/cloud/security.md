@@ -91,7 +91,7 @@ computer's code; so does `aitrack cloud status`.
 - **A program that runs as the same user and wants the keys.** It can ask the system for them exactly as
   the app does, `security find-generic-password -w`, and macOS shows no question while the Keychain is
   unlocked, which it is while the person is logged in. A chat with full access is such a program. Against
-  it this is a step more, not a wall. The wall is a separate macOS user for the chats (not done yet).
+  it this is a step more, not a wall. The wall is a [separate macOS user for the chats](../chats-user.md), and another for the manager: built, off unless turned on, and not tried yet with real users on a Mac.
 - Somebody at the unlocked Mac, an administrator, malware.
 - What was copied before the move. The old file is removed, not overwritten, and older backups (Time
   Machine) still hold it. If that matters: revoke this computer from another device, delete
@@ -151,7 +151,7 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   over (sign in, send commands, try what it may not) the log takes 30 entries of a kind at once and then one a minute,
   each with how many were left out (`more`); approvals and revocations are always written.
 - Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events or 200 keys per
-  request, read entry by entry and no further than that, 128 KB per event,
+  request, read entry by entry and no further than that, 128 KB per event, 200 items and 8 MB per change of a vault,
   6,000 events of a device at once and 3,000 a minute,
   images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
@@ -183,6 +183,35 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
 
+## The vault on the hub
+
+[The vault](vault.md) is the first thing on the hub that is no copy of a computer's: it is the phones'. The hub's part and the phone's are built; [for made-up secrets only](vault.md#what-the-phones-first-version-does) until an independent person has reviewed them. What the hub was built against, each with a test (`hub/server/vaults_test.go`,
+`protocol/vectors/vault.json`):
+
+- **A computer's key opens and changes nothing there.** A chat that runs as the person can sign with it, and may let a device in at the hub. For the vault that makes nobody a member: a roster counts by a phone's *strong* key or not at all, and a computer that a roster calls
+  a phone gets nothing from the hub.
+- **Somebody with a phone's everyday key** can fetch what is closed and bring what the strong key signed. They sign no change, no roster and no removal.
+- **A phone that was taken out** of the vault or off the hub, with either of its keys, gets nothing more and writes nothing more, also when another device brings what it signed. What it could open before, it may still know.
+- **The vault's service** (kind `vault`) is refused by name everywhere but at its vault: it lets nobody in, gets no key to a project and hears of none. Computers and phones do not trust it. Of an item that is not open to chats it learns that there is one, not its text.
+- **A hub that was taken over** can hold things back, delete them and see who is in, how many items there are, their sizes in steps and when they change. Whatever it changes or makes up is refused by each reader. That the newest changes are missing shows only with the next one.
+- **What is replaced is deleted** from the hub's disk before the answer. A snapshot of the server has it for as long as that is kept, closed.
+- **One who finds the recovery kit** needs a phone that is in at the hub, and reading with it is told to all phones, also later.
+- **Left open**: whoever has a computer's key can still take a phone off the hub's list of devices, so that it no longer reaches the vault there. Nothing is lost by it: the phone has its copy. A hub can call the service something else than `vault` when the person lets it in;
+  [the service has to look](vault.md#the-device-kind-vault).
+
+On the phone (`mobile/shared`: `VaultModel.kt`, `KeystoreVaultKeys.kt`; `mobile/iosApp`: `VaultEnclave.swift`):
+
+- **Somebody with the unlocked phone** opens nothing: each secret asks for the finger or face, the passcode does not do, and one that is added later ends the keys. The names in the vault show only after it was unlocked, for as long as the app is in front.
+- **Another app** gets nothing from the screen or the list of recent apps. What is copied can be read by the app in front until it goes, after 30 seconds. **An iPhone does not let an app forbid screenshots**: a picture of an open secret stays in the photos until it is deleted, and the vault only says so.
+- **Another app's form** gets a password only after two confirmations, and only when it is exactly the page or the app that the item names ([how that is known](vault.md#filling-in-on-the-phone)). The app keeps no list of the sites in the vault: at each sign-in the offer is the same, whether there is something for it or not. What was filled in is the other app's from then on.
+- **A file taken in from another password manager** is read where it is; the app keeps no copy and does not delete it. It has all passwords in clear for as long as the person leaves it there.
+- **Somebody who takes over the phone's system** while the vault is in use sees what is opened. The keys themselves do not leave the hardware.
+- **A chat that asks for a secret** never gets it. The phone shows address, method, path and body as they are sent, holds them against the rules that the person set, and keeps what the chat says of itself apart, as nobody checked it. What is let go is closed for the service and for this one request. A chat can still talk the person into approving:
+  the reason is its own words, and an allowed address does with the request what it does. So `DELETE`, and the paths the person names, are approved one by one.
+- **A notification of a request** names nothing of it and has no button. Nothing is approved on the lock screen, by a computer or by the phone's everyday key: that one only rejects and locks.
+- **A service that was taken over** learns the secrets that are approved from then on, and the title, account and rules of what is open to chats. It opens nothing by itself and gets nothing of a personal item.
+- **The recovery page and the six words together are the vault.** The app never sends or keeps either, and does not know where the person saves the page: a folder that is copied to a cloud is one paper less for a finder.
+
 ## The phone's two keys
 
 An Android phone has one key for every day and, when the person sets it up, a second one for what is risky.
@@ -210,6 +239,10 @@ An Android phone has one key for every day and, when the person sets it up, a se
   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
   data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
   a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
+- **On an iPhone the Secure Enclave enforces it.** The key is made with `privateKeyUsage` and `biometryCurrentSet`, for this phone only and only while it is
+  unlocked (`iosApp/iosApp/PersonEnclave.swift`): each signature has its own `LAContext`, which is ended after it; there is no button for the passcode, and another
+  face or finger ends the key. The dialog has little room, so what comes from elsewhere is always read on a page of the app first. A phone that cannot
+  read its key at the moment, because it is locked, never makes a new one over it. Not yet tried on a real iPhone.
 - **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
   or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
   is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
@@ -426,11 +459,45 @@ was not tried either: no phone in use is changed for that.
   refuses. The phone keeps no request over a restart, only the ids of those it has told you of.
 - **A notification tells of a request and decides nothing.** It has no buttons; a tap opens the project's page, where the fingerprint is asked for as always. On the lock screen it says that something waits, and nothing of
   the project, the chat, the folder or the request ([how](../../mobile/README.md#notifications)). The hub can hold back the news of a request, or of its end, but cannot make one up.
+- **A notification that the vault's recovery page was used** is the hub's word: it can keep it to itself or make one up. It names no item, and on the lock screen says that something waits ([when it does not come](vault.md#what-the-phones-first-version-does)).
 - **A phone that was taken over** may show one thing and have another one signed. The computer notices only a request that does not wait. That is the limit of every signature on the phone, [as with access](#changing-a-chats-access-from-the-phone).
 - **A chat's reason is a chat's word.** The card says so, and the page before the fingerprint leaves it out: there stands what will happen, on which computer, and who asks.
 - **A folder's whole path** goes to the trusted devices with it, closed for the hub.
 
 Each refusal has a test (`packages/server/test/phone-requests.test.ts`): the everyday key, a changed request, one that ran out, the same command twice, a phone that was taken out.
+
+## What was said about a task
+
+The computers tell each other which tasks are held back, with the person, put first or last spoken of from a phone, and what a chat waits for
+([protocol](protocol.md#what-was-said-about-the-tasks)). It is in a document that was there before: signed by its computer, closed with the key that only computers get.
+
+- **The hub** cannot read it and cannot write one. It can hold a document back or give out an older one: an older one is refused, and after a restart of the
+  app its marks have lower numbers and change nothing. Held back, the others go on with what they knew. A computer that begins to manage a project
+  waits until the hub has answered, but it cannot tell a hub that keeps the newest document to itself: then a task may begin before its time.
+- **A phone** does not get the key, and a document signed by one is not read, whatever its place.
+- **A device that is not trusted any more** is not read from then on. What it said while it was trusted stays, as with its events, and can be changed on every computer.
+- **A computer that somebody took over** can put tasks off, let them go or hand them back to the manager. It could already change the plan. No mark
+  gives a chat or the manager a right: what the manager may do is set on each computer, and the mark for words from a phone only takes rights away. Taking that
+  mark away makes the manager there take those words like others of the person, which such a computer could write itself.
+- **Nothing else goes along**: entries are named field by field, with a limit for each, and notes are cleaned. `cloud-marks.test.ts` looks for settings, folders and conversations in the document.
+
+## What the manager keeps
+
+The computers also tell each other the manager's standing notes and what it left for the person ([protocol](protocol.md#what-the-manager-keeps)), in the same document, with the same signature and the
+same key. This is more than a mark: a note is free text, and a manager on another computer, perhaps with more rights, goes by it.
+
+- **A note gives no right.** What a manager may do is set on the computer it runs on, and the app checks each action against that and against the key of the message, never against a note. `cloud-kept.test.ts` has a note
+  that says the manager may approve, merge and grant, and a manager that tries it on the other computer: all of it is refused, and nothing in the settings changes.
+- **Within its rights a note does count.** A manager that has *Full authority* on its computer may do on the strength of a note from another one what it may do anyway. So whoever took over one of the computers can steer the manager of the
+  others, by a rule or by what was "left for the person", which keeps a task from being looked at. Such a computer could already change the plan and write in the chats' name; still, this goes further, as it works on a computer
+  with more rights than its own. The app shows the person every note, and the prompt says which came from elsewhere and that none is a reason for a right. A model can be talked round all the same: what must not happen belongs into the settings, not into a note.
+- **Words from a phone without the fingerprint keep their mark** wherever they go: `by: "phone"` on a note, `everyday` on what was left. The manager on another computer does not take it off by writing the same words itself, only the person does. A
+  computer that was taken over could leave the mark out, as it could write the person's words itself.
+- **A secret, a folder or an address of this computer** in a note keeps the whole note there; it is not told with a gap in it. This goes by patterns ([words](../../packages/server/src/cloud/words.ts)): a secret that looks like a common word is told, closed for the hub, to the person's other
+  computers. A note's `id` is a hash of its words, inside the closed document, and is made only for notes that are told.
+- **What was taken away leaves only its `id` and number.** A computer that is off keeps the words until it is on again.
+- **A device that is not trusted any more** is not heard from then on; the notes it told stay, and the person can take them away on any computer. After a computer was lost, look through them.
+- **The hub** can hold back or repeat a document, as with the marks: an older one changes nothing.
 
 ## Changing a chat's access from the phone
 
@@ -500,8 +567,8 @@ The last six stay: they run only while we build, on our own files, and are not i
 - **A review by a security expert** before anybody else's data goes through a hub. So far only an AI chat has reviewed the code
   ([what it left open](#what-the-review-left-open)).
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
-- **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
-  see [the phone's two keys](#the-phones-two-keys).
+- **Strong keys on an iPhone** were tried in the simulator only, which has no Secure Enclave and makes no key that asks for a face
+  ([what the code asks of a real one](#the-phones-two-keys)). A real iPhone has to show that no signature comes without the face, and that a new face ends the key.
 - **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
   (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
   approvals. *Stop trusting* on a computer names them by that computer's own list, the one that decides it.
@@ -511,7 +578,11 @@ The last six stay: they run only while we build, on our own files, and are not i
   and a computer that has the project open sends it again.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
-- **A separate macOS user** for chats, and a computer-side limit on folders. (There is one on [access](protocol.md#the-limit-of-a-computer) for what other devices start or set.)
+- **A try of the chats' and the manager's own macOS users on a real Mac** ([the design](../chats-user.md)). Where it is turned on, the chats, and git and gh for the app, run
+  as one user, the manager and the short jobs as another, and none falls back to the person or to the other. A chat can write neither the manager's program and settings
+  nor what it is given; the manager may read the chats' folders and not change them, and gets their commits as data, without their git settings. Tried with three real users
+  in a container. What a chat writes can still mislead the manager, which reads it ([what stays open](../chats-user.md#what-stays-open)).
+- **A computer-side limit on folders.** (There is one on [access](protocol.md#the-limit-of-a-computer) for what other devices start or set.)
 - **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
 - **What the trial left open** ([the trial](trial.md#what-it-found-2026-12-23)), with the audit of all packages.
 

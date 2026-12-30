@@ -34,7 +34,7 @@ class DevicesTest {
 
     /** Only looks: asking the hub is tested in AppModelTest. */
     private val looks = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
-        when (m.name) { "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+        when (m.name) { "watchPresence" -> Unit; "getVault" -> null; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
     } as Phone
 
     private fun words(s: UiState) = drawnTexts(Look.entries.first()) { DevicesPanel(s, looks) }.takeWhile { it != "Approve a new device" }
@@ -88,5 +88,15 @@ class DevicesTest {
     fun onlyTheKindsThatAreThereHaveATitle() {
         assertEquals(listOf("Computers", "Mac mini"), words(said().copy(devices = listOf(own, mini))).heads())
         assertEquals(emptyList(), words(said().copy(devices = listOf(own))).heads())
+    }
+
+    /** Nobody vouches for a vault's service: it is no unknown device that one has to worry about, and no phone either. */
+    @Test
+    fun aVaultsServiceIsNamedAsOne() {
+        val service = DeviceView("v", "", "VVVV-VVVV-VVVV-VVV1", computer = false, strong = false, known = false, vault = true)
+        val w = words(state.copy(devices = listOf(own, phone, service, stranger)))
+        assertEquals(listOf("Phones", "Tablet", "Others", "Unknown device"), w.heads())
+        val at = w.indexOf("Vault service on a Mac")
+        assertTrue(at > w.indexOf("Others") && w[at + 1].startsWith("So it says itself. It reaches no project"), w.toString())
     }
 }

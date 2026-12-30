@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { holdsMessage, inputLine, Screen, type InputLine } from "./inputline.ts";
 import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
@@ -28,6 +28,8 @@ export interface WindowMeta {
   app?: string;
   /** The model it was opened with, as set for the chat (an alias or a version). */
   asked?: string;
+  /** The home folder "~" stands for in it, when it runs as the chats' own user. */
+  home?: string;
 }
 
 /** A window whose session has ended and that still stands on the screen, as its relay's helper tells. */
@@ -70,6 +72,8 @@ export interface LiveWindow extends WindowMeta {
    * only a menu drawn anew is asked again.
    */
   sinceAnswer?: string;
+  /** The question answered last. */
+  answeredLast?: string;
   /** How big its screen file was when keys were typed that Claude Code has drawn nothing for: it takes them once it goes on. */
   keysAt?: number;
   /** Arrow keys were typed for a menu whose cursor did not follow: Claude Code may take them later than the next ones. */
@@ -206,6 +210,9 @@ export class TerminalWindows {
   /** How long a menu that takes no keys is given (Claude Code is busy, say with loading a long conversation), before a person is asked. */
   busyMenuMs = 30_000;
 
+  /** Told of every window that is forgotten, whoever ended it: the record of its run ends with it. */
+  onGone: (w: LiveWindow) => void = () => undefined;
+
   constructor(readonly dir: string) {}
 
   /** The size of a window, and how it is made to draw itself anew (macOS; tests replace them). */
@@ -245,12 +252,24 @@ export class TerminalWindows {
   }
 
   save(w: LiveWindow): void {
-    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }) };
+    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }), ...(w.home && { home: w.home }) };
     const watch = w.watchUntil !== undefined ? { what: w.watchWhat ?? "what it started", until: w.watchUntil } : undefined;
     try {
       writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }), ...(w.endAsked && { endAsked: true }) }), { mode: 0o600 });
     } catch {
       // Known in memory until the app quits.
+    }
+  }
+
+  /** What a window is called from now on. Its relay reads it; a window without one keeps the title it has. */
+  setTitle(run: string, title: string): void {
+    const file = this.file(run, "title");
+    try {
+      // At once: the relay never reads half of it.
+      writeFileSync(`${file}.new`, title, { mode: 0o600 });
+      renameSync(`${file}.new`, file);
+    } catch {
+      // Only the title: the window works without it.
     }
   }
 
@@ -274,13 +293,13 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck|title)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
         const old = Date.now() - statSync(file).mtimeMs > 24 * 3600_000;
         // A launcher or prompt that never ran, and the relay files of a window long gone.
-        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in" || m[2] === "window") && !old) continue;
+        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in" || m[2] === "window" || m[2] === "title") && !old) continue;
         if (m[2] !== "command" && m[2] !== "prompt" && this.running(m[1]!)) continue;
         unlinkSync(file);
       } catch {
@@ -448,10 +467,11 @@ export class TerminalWindows {
     this.looks.delete(w.run);
     if (existsSync(this.file(w.run, "pid"))) this.goneAt = Math.max(this.goneAt, w.endedAt ?? Date.now());
     this.cleanup(w.run);
+    this.onGone(w);
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "command", "prompt"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "title", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {
@@ -515,25 +535,36 @@ export class TerminalWindows {
     return out;
   }
 
+  private readonly lastRead = new WeakMap<LiveWindow, { tail: string; q: WindowQuestion | null }>();
+
   /** The question on the window's screen now, when it has been still for a moment. */
   question(w: LiveWindow): WindowQuestion | null {
     if (Date.now() - w.changedAt < QUIET_MS) return null;
-    return readQuestion(screenText(w.tail));
+    return this.asks(w, w.tail);
   }
 
   /**
    * Whether the question on its screen is still the one already answered there, drawn before the
-   * answer: Claude Code has not drawn a menu since (moving the cursor redraws only the options).
+   * answer: Claude Code has not drawn a menu since.
    */
   stillShowsAnswered(w: LiveWindow, q: WindowQuestion): boolean {
-    return w.answered.has(q.signature) && w.sinceAnswer !== undefined && !MENU_END.test(screenText(w.sinceAnswer));
+    return w.answeredLast === q.signature && w.sinceAnswer !== undefined && !MENU_END.test(screenText(w.sinceAnswer));
   }
 
   /** The question its screen shows right now, still or not, with what it drew since the last look. */
   shown(w: LiveWindow): WindowQuestion | null {
     const unread = this.unread(w);
     const tail = unread ? (unread.from === 0 && w.offset > 0 ? "" : w.tail) + unread.text : w.tail;
-    return readQuestion(screenText(tail.slice(-TAIL)));
+    return this.asks(w, tail.slice(-TAIL));
+  }
+
+  /** The question in a window's output, read anew only when there is more of it: windows are looked at all the time. */
+  private asks(w: LiveWindow, tail: string): WindowQuestion | null {
+    const last = this.lastRead.get(w);
+    if (last?.tail === tail) return last.q;
+    const q = readQuestion(tail);
+    this.lastRead.set(w, { tail, q });
+    return q;
   }
 
   /** What its screen file holds past what was read (the file starts over when it grows too big). */
@@ -593,7 +624,7 @@ export class TerminalWindows {
   answersItself(w: LiveWindow, q: WindowQuestion): boolean {
     if (q.kind !== "trust" && q.kind !== "addDir") return false;
     if (!q.folder) return false;
-    return [w.workdir, ...w.dirs].some((d) => sameFolder(q.folder!, d));
+    return [w.workdir, ...w.dirs].some((d) => sameFolder(q.folder!, d, w.home));
   }
 
   /**
@@ -798,11 +829,12 @@ export class TerminalWindows {
     const q = w.question;
     if (!q) throw new Error("It asks nothing in its window now.");
     if (option < 0 || option >= q.options.length) throw new Error("No such option.");
-    // Where the cursor is now, not when the question was read.
+    // Where the cursor is now, not when the question was read. Counted in lines it stops at: not each is an option.
     const cursor = () => {
       const now = this.shown(w);
-      return now?.signature === q.signature && now.cursor ? now.selected : undefined;
+      return now?.signature === q.signature && now.cursor ? (now.stops?.at ?? now.selected) : undefined;
     };
+    const target = q.stops?.options[option] ?? option;
     const failed = (why: string) => {
       // Counted as a try: the same question is tried once more at most, then left to a person.
       w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
@@ -816,10 +848,10 @@ export class TerminalWindows {
     // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
     // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
     // move the cursor on, from the last option back to the first.
-    const there = () => cursor() === option;
+    const there = () => cursor() === target;
     const owed = w.keysOwed === true;
     for (let again = false; ; again = true) {
-      const move = menuKeys(cursor() ?? q.selected, option);
+      const move = menuKeys(cursor() ?? q.stops?.at ?? q.selected, target);
       let moved = true;
       if (move) {
         const size = this.screenSize(w);
@@ -833,8 +865,11 @@ export class TerminalWindows {
       // Those of the try before came after all and moved it on: once more, from where it is now.
       if (!moved || !owed || again || cursor() === undefined) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
     }
+    // Moving the cursor may draw the line of keys below the menu again: that is not what it shows after the answer.
+    this.read(w);
     await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+    w.answeredLast = q.signature;
     w.sinceAnswer = "";
     w.keysOwed = undefined;
     w.question = undefined;

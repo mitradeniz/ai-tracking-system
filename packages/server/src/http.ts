@@ -12,7 +12,7 @@ import type { ChatActions } from "./chat-actions.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
-import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } from "./runners/generate.ts";
+import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator, type PromptRequest } from "./runners/generate.ts";
 import { splitPrompt, type CoworkSetup } from "./cowork.ts";
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { defaultWorkdir, planFolder, type RunManager } from "./runners/runs.ts";
@@ -392,6 +392,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     );
   });
   // Whether the person's computers are ready to work together on the project. Changes nothing.
+  /** Short jobs of a project run as the manager's own macOS user, when its chats have one of theirs. */
+  const asManager = (key: string): Pick<PromptRequest, "own" | "orIn"> => {
+    const own = options.runs?.ownPlaces(key);
+    return own ? { own: options.runs!.managerUser, orIn: own.folders } : {};
+  };
   const cowork = (): CoworkSetup => {
     if (!options.cowork) throw new HttpError(404, "Not found");
     return options.cowork;
@@ -416,6 +421,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         model: typeof body.model === "string" ? body.model : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: existsSync(code) ? code : planFolder(filePath),
+        ...asManager(key!),
         // Only the person reads it, on the screen they have in front of them.
         prompt: splitPrompt(project, board, body.language === "en" || body.language === "tr" ? body.language : undefined),
       }),
@@ -743,6 +749,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: body.cwd,
+        own: options.runs?.ownManagerOf(body.cwd),
         input: authoringInput(body.input),
       }),
     );
@@ -844,7 +851,13 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   // What the manager keeps across its looks: the person adds a rule, or removes what no longer holds.
   route("POST", "/api/projects/:key/manager/notes", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
-    send(ctx.res, 200, supervisor().addNote(key!, typeof body.text === "string" ? body.text.slice(0, 2000) : ""));
+    send(ctx.res, 200, supervisor().addNote(key!, typeof body.text === "string" ? body.text.slice(0, 2000) : "", typeof body.here === "boolean" ? body.here : undefined));
+  });
+  // Whose a note is: only this computer's, or the project's on all computers of the person.
+  route("POST", "/api/projects/:key/manager/notes/place", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    if (typeof body.text !== "string" || typeof body.here !== "boolean") throw new HttpError(400, '"text" and "here" are required.');
+    send(ctx.res, 200, supervisor().placeNote(key!, body.text, body.here));
   });
   route("POST", "/api/projects/:key/manager/notes/remove", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
@@ -892,6 +905,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: planFolder(filePath),
+        ...asManager(key!),
         prompt: integrationPrompt(project, board),
       }),
     );
@@ -940,6 +954,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     ]);
     send(ctx.res, 200, saved);
   });
+  // Whether its chats run as a macOS user of their own. A route of its own: neither the manager nor a chat has it.
+  route("POST", "/api/projects/:key/chats-user", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    if (typeof body.on !== "boolean") throw new HttpError(400, "Say on: true or false.");
+    send(ctx.res, 200, await runs().setChatsUser(key!, body.on));
+  });
   // Facts chats reported that are wrong or out of date: by their text, or all of them.
   route("POST", "/api/projects/:key/facts/remove", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
@@ -950,6 +970,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   // Brings a chat's Terminal window to the front (macOS), with its tab chosen.
   route("POST", "/api/projects/:key/agents/:agent/window/show", async (ctx, [key, agent]) => {
     send(ctx.res, 200, await runs().showWindow(key!, decodeURIComponent(agent!)));
+  });
+  // Puts the chats' Terminal windows in order (macOS), those of all projects.
+  route("POST", "/api/windows/tidy", async (ctx) => {
+    if (process.platform !== "darwin") throw new HttpError(409, "Putting Terminal windows in order works on macOS only.");
+    send(ctx.res, 200, await runs().tidyWindows());
   });
   // The person picks an option of the question a chat's Terminal window asks, on the app's card for it.
   route("POST", "/api/projects/:key/agents/:agent/window/answer", async (ctx, [key, agent]) => {

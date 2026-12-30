@@ -45,7 +45,6 @@ import com.aitrackingsystem.shared.MAX_IMAGE_SIDE
 import com.aitrackingsystem.shared.Phone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.stringResource
 
 /** An image of a message, small; tapped, it is shown large. One of the computer's is asked for when it comes into view. */
 @Composable

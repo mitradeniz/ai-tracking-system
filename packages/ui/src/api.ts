@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, CoworkBlock, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, ReadyCheck, SplitChange, SplitDropped, Suggestion, TogetherWait, TrackEvent, Vitals } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, CoworkBlock, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, ReadyCheck, SplitChange, SplitDropped, Suggestion, TogetherWait, TrackEvent, Vitals, WatchedThere } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -236,11 +236,15 @@ export interface ManagerState {
   approvals?: ManagerApproval[];
   unseen?: number;
   /** What it keeps across its looks (the person's decisions and rules, facts), oldest first. */
-  notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
+  notes?: Array<{ text: string; at: string; from: "manager" | "person"; /** Only this computer's. */ here?: boolean; /** It came from another computer. */ there?: boolean }>;
+  /** The person's other computers are told of the notes and of what it left. */
+  shares?: boolean;
   /** What the person changed in the settings lately, newest first. */
   changes?: SettingsChange[];
   /** Tasks it left for the person that still wait as it left them, with what it wrote. */
-  left?: Array<{ task: string; message: string }>;
+  left?: Array<{ task: string; message: string; there?: boolean }>;
+  /** What its last look left that is about no task, when that look was on another computer. */
+  leftThere?: string[];
   /** The look going on now. */
   live?: ManagerLive;
   /** Messages it has not read yet, oldest first. */
@@ -279,6 +283,9 @@ export interface RunnerState {
     extraDirs?: string;
     /** The Terminal window of a finished task closes at the end of its turn (the chat's next task opens a new one). */
     closeDone?: boolean;
+    /** Its chats run as a macOS user of their own; whether that user is set up on this computer. */
+    chatsUser?: boolean;
+    chatsUserHere?: boolean;
     /** Tasks put first for automatic dispatch, in order (none started yet). */
     firstUp?: string[];
     /** How new chats start: the person's template for this project, and the one for all projects. */
@@ -315,6 +322,8 @@ export interface RunnerState {
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
   /** What chats on other computers ask, by task. */
   asks?: Record<string, AskedThere>;
+  /** What chats on other computers watch (CI, a deploy), by task: they go on by themselves. */
+  watches?: Record<string, WatchedThere>;
   /** Ready tasks of chats that have nothing to do, and why they do not begin by themselves. */
   waits?: Record<string, StartWait>;
   /** Ready tasks that no chat here can take, and why no other computer has them yet. */
@@ -352,7 +361,8 @@ export type LeadRole = "first" | "backup" | "never";
 export interface CloudDevice {
   kid: string;
   name: string;
-  kind: "node" | "app" | "browser";
+  /** "vault": the vault's service on a Mac. It is on the hub for its vault only, and trusted by no computer. */
+  kind: "node" | "app" | "browser" | "vault";
   state: string;
   me?: boolean;
   /**
@@ -878,6 +888,7 @@ export const api = {
   runners: (key: string) => request<RunnerState>("GET", `/api/projects/${enc(key)}/runners`),
   saveRunnerProject: (key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string; closeDone?: boolean }) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/runners`, patch),
+  setChatsUser: (key: string, on: boolean) => request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/chats-user`, { on }),
   removeFacts: (key: string, texts: string[] | "all") =>
     request<{ facts: NonNullable<RunnerState["facts"]> }>("POST", `/api/projects/${enc(key)}/facts/remove`, texts === "all" ? { all: true } : { texts }),
   saveRunner: (key: string, agent: string, runner: Partial<ChatRunner>) =>
@@ -907,6 +918,8 @@ export const api = {
   answerWindow: (key: string, agent: string, card: { task: string; issue: number; title: string; option: number }) =>
     request<unknown>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/answer`, card),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
+  /** Puts the chats' Terminal windows on this Mac in order, of all projects. "kept": those it left where they were. */
+  tidyWindows: () => request<{ arranged: number; kept: number }>("POST", "/api/windows/tidy", {}),
   showWindow: (key: string, agent: string) => request<{ shown: "shown" | "activated" }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/show`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),
@@ -962,7 +975,8 @@ export const api = {
   },
   checkWithManager: (key: string, task: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/check`, { task }),
   stopManagerLook: (key: string, then: AfterStop = "leave") => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/stop`, { then }),
-  addManagerNote: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text }),
+  addManagerNote: (key: string, text: string, here?: boolean) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text, here }),
+  placeManagerNote: (key: string, text: string, here: boolean) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/place`, { text, here }),
   removeManagerNotes: (key: string, texts: string[] | "all") =>
     request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/remove`, texts === "all" ? { all: true } : { texts }),
   approvalsSeen: (key: string, tasks?: string[]) =>

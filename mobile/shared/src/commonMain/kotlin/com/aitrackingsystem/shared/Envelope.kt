@@ -97,12 +97,15 @@ fun deviceId(jwk: Jwk): String = "d_" + Base64Url.encode(keyHash(jwk)).substring
  * The code this device shows to be approved: the first 80 bits of its key's hash in Crockford's
  * base32, in fours. Worked out here from the phone's own key, never taken from the hub.
  */
-fun deviceCode(jwk: Jwk): String {
+fun deviceCode(jwk: Jwk): String = codeOfHash(keyHash(jwk))
+
+/** The first 80 bits of a hash, as a person reads them. */
+internal fun codeOfHash(hash: ByteArray): String {
     val alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
     val out = StringBuilder()
     var bits = 0
     var count = 0
-    for (byte in keyHash(jwk).copyOf(10)) {
+    for (byte in hash.copyOf(10)) {
         bits = ((bits shl 8) or (byte.toInt() and 0xff)) and 0xffff
         count += 8
         while (count >= 5) {
@@ -137,7 +140,19 @@ interface DeviceCrypto {
 
     /** From the platform's secure random generator. */
     fun random(size: Int): ByteArray
+
+    /** A new P-256 key whose private half can be closed and kept elsewhere: the vault's sweep key, and those of its recovery kit. */
+    fun looseKey(): LooseKey
+
+    /** ECDH with the private half of such a key: the 32-byte x of the shared point. */
+    fun looseAgree(half: ByteArray, peerX963: ByteArray): ByteArray
+
+    /** ECDSA P-256 / SHA-256 with such a key: raw r‖s or DER. */
+    fun looseSign(half: ByteArray, data: ByteArray): ByteArray
 }
+
+/** "half": the private scalar, 32 bytes. */
+class LooseKey(val half: ByteArray, val publicX963: ByteArray)
 
 class EphemeralAgreement(val publicX963: ByteArray, val shared: ByteArray)
 
@@ -158,7 +173,7 @@ internal fun envelopePayload(crypto: DeviceCrypto, typ: String, aud: String, bod
     },
 )
 
-internal fun recordPayload(typ: String, body: JsonObject, now: Long): String = payloadText(
+fun recordPayload(typ: String, body: JsonObject, now: Long): String = payloadText(
     buildJsonObject {
         put("typ", typ)
         put("iat", now)
@@ -168,7 +183,7 @@ internal fun recordPayload(typ: String, body: JsonObject, now: Long): String = p
 
 private fun payloadText(o: JsonObject) = Base64Url.encode(Json.encodeToString(JsonObject.serializer(), o).encodeToByteArray())
 
-internal fun signatureText(raw: ByteArray): String = Base64Url.encode(if (raw.size == 64) raw else EcdsaSignature.derToRaw(raw))
+fun signatureText(raw: ByteArray): String = Base64Url.encode(if (raw.size == 64) raw else EcdsaSignature.derToRaw(raw))
 
 /** Signs envelopes with the phone's everyday key, which asks nobody. */
 class EnvelopeSigner(private val signer: DeviceSigner, private val crypto: DeviceCrypto) : HubSigner {

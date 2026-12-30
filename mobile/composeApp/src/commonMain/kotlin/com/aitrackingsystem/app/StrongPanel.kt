@@ -32,7 +32,6 @@ import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 
 /** In the settings: the key that asks for the person, from making it to taking it out, or why this phone cannot have one. */
 @Composable
@@ -66,9 +65,9 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
             if (key.doubt) {
                 Text(stringResource(Res.string.strong_doubt), color = Look.current.colors.warn)
                 // The hub does not take the key any more, so it cannot be told.
-                return@Panel Sure(stringResource(Res.string.strong_delete), { stringResource(Res.string.strong_delete_text) }, stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
+                return@Panel Sure(stringResource(Res.string.strong_delete), { lines(stringResource(Res.string.strong_delete_text), lossText(viewOf(model.vault), false, key = true)) }, stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
             }
-            Sure(stringResource(Res.string.strong_turn_off), { lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state))) }, stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
+            Sure(stringResource(Res.string.strong_turn_off), { lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state)), lossText(viewOf(model.vault), false, key = true)) }, stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
         }
     }
 }
@@ -130,10 +129,10 @@ fun DevicesPanel(state: UiState, model: Phone) = Panel {
 
 @Composable
 private fun Device(d: DeviceView, present: Presence?, free: Boolean, model: Phone) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    val name = if (d.known) d.name else stringResource(Res.string.device_unknown)
+    val name = if (d.known) d.name else stringResource(if (d.vault) Res.string.device_vault else Res.string.device_unknown)
     Text(name, color = Look.current.colors.strong)
     if (present != null) PresenceLine(present)
-    Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
+    Small(stringResource(if (d.vault) Res.string.device_vault_text else if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
         stringResource(Res.string.device_take_out), { lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)) },

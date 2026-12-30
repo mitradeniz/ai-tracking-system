@@ -1,6 +1,7 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
+import { Screen } from "./inputline.ts";
 
 /**
  * Runs that open in a Terminal window (Claude Code, for computer use).
@@ -75,6 +76,23 @@ export function promptArgument(prompt: string): string {
 /** A text as one argument of a command line that is not read as an option. */
 export const asArgument = (text: string): string => (text.startsWith("-") ? ` ${text}` : text);
 
+/** The longest that each part of a window's title gets: the task's id stays in sight. */
+const TITLE_PROJECT = 32;
+const TITLE_TASK = 24;
+const TITLE_WORDS = 48;
+
+/**
+ * What a chat's window is called: "<project> · <task's id> <its title>". One plain line: nothing in it is a
+ * key, a sequence for the terminal, or turns the direction of the text.
+ */
+export function windowTitle(project: string, task: string, title: string): string {
+  const part = (text: string, most: number) => {
+    const letters = [...text.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim()];
+    return letters.length > most ? `${letters.slice(0, most - 1).join("").trimEnd()}…` : letters.join("");
+  };
+  return `${part(project, TITLE_PROJECT)} · ${part(task, TITLE_TASK)} ${part(title, TITLE_WORDS)}`.trim();
+}
+
 export interface TerminalScript {
   /** Folder the session works in. */
   cwd: string;
@@ -97,6 +115,8 @@ export interface TerminalScript {
    * tracker can read the window and type into it. Used when Python 3 is on this Mac.
    */
   relay?: { script: string; ctl: string };
+  /** What starts the CLI, for the chats' own user (chats-user.ts). The window and the relay stay the person's. */
+  through?: string[];
 }
 
 /** The launcher: goes to the folder, reads and deletes the prompt, then starts the CLI in its place. */
@@ -104,6 +124,7 @@ export function terminalScript(s: TerminalScript): string {
   const exports = Object.entries(s.env)
     .filter(([name]) => /^[A-Z_][A-Z0-9_]*$/.test(name))
     .map(([name, value]) => `export ${name}=${shq(value)}`);
+  const program = [...(s.through ?? []), s.binary].map(shq).join(" ");
   return [
     "#!/bin/bash",
     `# Opened by AI Tracking System (${s.title.replace(/[\r\n]/g, " ")}). It deletes itself; safe to delete.`,
@@ -117,7 +138,7 @@ export function terminalScript(s: TerminalScript): string {
     `printf '\\033]0;%s\\007' ${shq(`AI Tracking System · ${s.title}`)}`,
     `echo ${shq(`AI Tracking System · ${s.title}`)}`,
     `echo ${shq("An interactive Claude Code session: answer it here; the board follows it.")}`,
-    `echo ${shq("Computer use: the first time in this folder, type /mcp, pick computer-use and choose Enable.")}`,
+    `echo ${shq(s.through ? "This chat runs as a macOS user of its own: it cannot use your screen." : "Computer use: the first time in this folder, type /mcp, pick computer-use and choose Enable.")}`,
     ...(s.relay
       ? [`echo ${shq("The tracker answers Claude Code's questions about this chat's own folders and writes its next messages here; you can type here too.")}`]
       : [`echo ${shq("If an earlier window of this chat is still open, close it: one session can use the computer at a time.")}`]),
@@ -125,8 +146,8 @@ export function terminalScript(s: TerminalScript): string {
     "echo",
     // exec keeps this process id: it is the session's while the window is open.
     ...(s.pidFile ? [`(umask 077; echo $$ > ${shq(s.pidFile)})`] : []),
-    ...(s.relay ? relayLines(s.relay, s.binary, s.args) : []),
-    `exec ${shq(s.binary)} "$PROMPT" ${s.args.map(shq).join(" ")}`,
+    ...(s.relay ? relayLines(s.relay, program, s.args) : []),
+    `exec ${program} "$PROMPT" ${s.args.map(shq).join(" ")}`,
     "",
   ].join("\n");
 }
@@ -159,12 +180,12 @@ export function relayPython(
  * Starts the CLI through the relay when Python 3 is here: Homebrew's, or Apple's when the command
  * line tools are installed (without them /usr/bin/python3 only offers to install them).
  */
-function relayLines(relay: { script: string; ctl: string }, binary: string, args: string[]): string[] {
+function relayLines(relay: { script: string; ctl: string }, program: string, args: string[]): string[] {
   return [
     'PY=""',
     `for c in ${PYTHONS.join(" ")}; do [ -x "$c" ] && PY="$c" && break; done`,
     `if [ -z "$PY" ] && [ -x ${APPLE_PYTHON} ] && xcode-select -p >/dev/null 2>&1; then PY=${APPLE_PYTHON}; fi`,
-    `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${shq(binary)} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
+    `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${program} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
   ];
 }
 
@@ -175,10 +196,11 @@ function relayLines(relay: { script: string; ctl: string }, binary: string, args
  * when the CLI ends. Closing the window ends the CLI. In Terminal it learns which window is its own while
  * the CLI runs and keeps that in <ctl>.window ("id 123"). Once the CLI has ended it writes there whether that
  * window still stands ("open", "closed", "unknown"), and closes it (only a window of one tab, with nothing
- * running in it any more). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
+ * running in it any more). In Terminal the window's title is what the tracker writes to <ctl>.title, with the sign
+ * of the CLI's own title behind it (see Titles). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
  * <ctl>.left while a window whose session ended could not be closed.
  */
-export const RELAY = String.raw`import json, os, pty, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
+export const RELAY = String.raw`import json, os, pty, re, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
 
 # How long Terminal may take to answer once.
 ANSWER_S = 10
@@ -328,12 +350,77 @@ def leave_window(ctl, wid, name):
             pass
         os._exit(0)
 
+class Titles:
+    # Which project and task a window is on stands first in its title: the tracker writes it to <ctl>.title, anew for
+    # each task. The chat's program sets titles too, all the time. Of those only the sign in front is kept, behind
+    # ours (Claude Code: at work, or waiting); its words may be about a task long over. Only what goes to the window
+    # is changed, never the record. Without the file, and in another app than Terminal, nothing is.
+    SET = re.compile(rb"\x1b\][012];([^\x07\x18\x1a\x1b]*)(?:\x07|\x1b\\)")
+    # One that has begun and whose end has not been read yet. It waits for the rest, up to a length no title has.
+    BEGUN = re.compile(rb"\x1b(?:\](?:[012](?:;[^\x07\x18\x1a\x1b]{0,4096}\x1b?)?)?)?\Z")
+    # A sequence or a letter that has begun: nothing may be put in there.
+    INSIDE = re.compile(rb"(?:\x1b(?:[ -/]*|\[[0-?]*[ -/]*|[\]PX^_][^\x07\x18\x1a\x1b]*\x1b?)|[\xc0-\xf7]|[\xe0-\xf7][\x80-\xbf]|[\xf0-\xf7][\x80-\xbf]{2})\Z")
+
+    def __init__(self, ctl):
+        self.file = ctl + ".title"
+        self.on = os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and os.isatty(1)
+        self.text, self.sign, self.was, self.next, self.due = "", "", None, 0, False
+        self.held = self.tail = b""
+
+    def look(self):
+        if not self.on or time.monotonic() < self.next:
+            return
+        self.next = time.monotonic() + 0.5
+        try:
+            now = os.stat(self.file)
+            now = (now.st_ino, now.st_mtime_ns)
+            if now == self.was:
+                return
+            with open(self.file, "rb") as f:
+                text = f.read(2000).decode("utf-8", "replace")
+        except OSError:
+            return
+        self.was = now
+        # Whatever is in the file: letters, never a key or a sequence.
+        self.text, self.due = "".join(c for c in text if c.isprintable())[:200], True
+
+    def line(self):
+        if not self.text:
+            return b""
+        self.due = False
+        return ("\x1b]0;%s\x07" % (self.text + (" · " + self.sign if self.sign else ""))).encode("utf-8", "replace")
+
+    def theirs(self, m):
+        first = m.group(1).decode("utf-8", "replace").split(" ")[0]
+        self.sign = first if 0 < len(first) <= 2 and first.isprintable() and not any(c.isalnum() for c in first) else ""
+        return self.line()
+
+    def through(self, data):
+        # What goes to the window of what the chat shows.
+        if not self.on:
+            return data
+        if self.text:
+            data = self.held + data
+            begun = self.BEGUN.search(data)
+            cut = begun.start() if begun else len(data)
+            data, self.held = self.SET.sub(self.theirs, data[:cut]), data[cut:]
+        self.tail = (self.tail + data)[-8192:]
+        return data
+
+    def new(self):
+        # A new title of ours, as soon as nothing is in the middle of a sequence.
+        return self.line() if self.due and not self.held and not self.INSIDE.search(self.tail) else b""
+
+    def rest(self):
+        data, self.held = self.held, b""
+        return data
+
 class Shown:
     # What the chat shows, on its way to the window. Terminal may stop taking it: the relay does not wait
     # for it then, so messages, keys and the end of the session still go through. All of it is in
     # <ctl>.screen already; what the window missed is made good by having the chat draw itself anew.
-    def __init__(self, ctl, redraw):
-        self.mark, self.redraw = ctl + ".stuck", redraw
+    def __init__(self, ctl, redraw, titles):
+        self.mark, self.redraw, self.titles = ctl + ".stuck", redraw, titles
         self.wait, self.missed, self.told, self.took = b"", False, False, time.monotonic()
         # Opened anew: "does not wait" would otherwise hold for the shell's terminal too.
         try:
@@ -360,7 +447,7 @@ class Shown:
         elif len(self.wait) + len(data) > SHOWN_MAX and self.stalled():
             # Goes on with the newest, from a line or a sequence that is whole, and out of one that was cut.
             starts = [i for i in (data.find(b"\n"), data.find(b"\x1b")) if i >= 0]
-            self.wait, self.missed, data = b"\x18\x1b\\\x1b[0m", True, data[min(starts):] if starts else b""
+            self.wait, self.missed, data = b"\x18\x1b\\\x1b[0m" + self.titles.line(), True, data[min(starts):] if starts else b""
         self.wait += data
         self.draw()
 
@@ -477,7 +564,12 @@ def main():
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
-    shown = Shown(ctl, redraw)
+    titles = Titles(ctl)
+    shown = Shown(ctl, redraw, titles)
+    titles.look()
+    if titles.text:
+        # Terminal puts the folder the window was opened in before each title, which is not the chat's: in this window none.
+        shown.add(b"\x1b]7;\x07" + titles.new())
     sources = [typed] + ([0] if tty_in else [])
     pending = b""
     try:
@@ -490,6 +582,10 @@ def main():
             if shown.fd in writable and shown.wait:
                 shown.draw()
             shown.tell()
+            titles.look()
+            title = titles.new()
+            if title:
+                shown.add(title)
             if back and time.monotonic() - back[0] >= (0.4 if back[1] else DRAWN_S):
                 back.clear()
                 resize()
@@ -511,7 +607,9 @@ def main():
                 screen.write(data)
                 if back:
                     back[1] = True
-                shown.add(data)
+                data = titles.through(data)
+                if data:
+                    shown.add(data)
             if 0 in ready:
                 data = os.read(0, 4096)
                 if data:
@@ -531,6 +629,8 @@ def main():
                 except OSError:
                     pending = b""
     finally:
+        if titles.held:
+            shown.add(titles.rest())
         shown.finish()
         if saved is not None:
             try:
@@ -637,9 +737,14 @@ export interface WindowQuestion {
   folder?: string;
   /** permission: the command it asks to run, as shown in its box. */
   command?: string;
+  /** What can be picked, without what Claude Code explains under an option, and without its field for an answer of one's own. */
   options: string[];
+  /** What Claude Code explains under each option ("" for none), when it does. */
+  explained?: string[];
   /** The option the cursor is on (the first while none is drawn). */
   selected: number;
+  /** Counted in lines the cursor stops at (that field is one too): where it is, and where each option is. */
+  stops?: { at: number; options: number[] };
   /** Its cursor is drawn: until then (half a second, longer while Claude Code is busy) the menu takes no keys. */
   cursor: boolean;
   /** Same question, same text (the cursor aside). */
@@ -651,13 +756,104 @@ const MAIN_SCREEN = /\/effort\b|shift\+tab to cycle|\? for shortcuts|esc to inte
 export const MENU_END = /enter to (?:confirm|select)|esc to (?:cancel|exit|go back)/i;
 const POINTER = /^❯\s*/;
 
+const RULE = /^[─━╌┄┈-]{8,}$/;
+/** "2. " in front of an option, and the box of one that can be ticked. */
+const NUMBER = /^(\d+)\.\s+(?:\[.\]\s+)?/;
+/** Not an option: Enter does nothing there until something was typed. */
+const FIELD = /^type something(?: else)?\.?$/i;
+
 /**
- * The question Claude Code is asking in its window right now, if any: the last menu on the screen
- * ("❯ No, exit / Yes, I trust this folder / Enter to confirm"), when nothing of its main screen was
- * drawn after it.
+ * The screen a window's output is played on. Claude Code draws only what changes and moves the cursor there, so a
+ * menu is whole only there. Its size does not matter as long as it is not smaller than the window: Claude Code
+ * breaks its lines itself. The output may begin in the middle of what the window shows, with rows below it that
+ * the cursor goes down to: it starts with room on both sides.
  */
-export function readQuestion(text: string): WindowQuestion | null {
-  const lines = text.split("\n");
+export function playWindow(raw: string): Screen {
+  const width = Math.max(0, ...(raw.match(/─{20,}/g) ?? []).map((l) => l.length));
+  const screen = new Screen(300, Math.max(200, width + 1));
+  screen.y = 150;
+  screen.feed(raw);
+  return screen;
+}
+
+interface MenuLine {
+  /** With its box, without its number and the cursor. */
+  label: string;
+  /** What stands under it, up to the next one. */
+  under: string[];
+  /** Where its label begins and its first row ends. */
+  from: number;
+  end: number;
+  pointed: boolean;
+  /** Its box can be ticked. */
+  box: boolean;
+}
+
+/**
+ * The lines of a menu, and what stands above them without an empty line between. Numbered options are told from
+ * what is written under them by their number and where it stands: a text may begin with a number too. Null when
+ * the numbers do not follow each other: nothing is picked in a menu that was not understood.
+ */
+function menuLines(block: string[]): { lead: string[]; menu: MenuLine[]; numbered: boolean } | null {
+  const rows = block.map((row) => {
+    const at = row.search(/\S/);
+    const pointed = POINTER.test(row.slice(at));
+    const from = at + (pointed ? /^❯\s*/.exec(row.slice(at))![0].length : 0);
+    return { row, at, from, pointed, text: row.slice(from), number: Number(NUMBER.exec(row.slice(from))?.[1] ?? 0) };
+  });
+  const line = (r: (typeof rows)[number], mark = 0): MenuLine => ({
+    label: r.text.replace(/^\d+\.\s+/, ""),
+    under: [],
+    from: r.from + mark,
+    end: r.row.length,
+    pointed: r.pointed,
+    box: /^\d+\.\s+\[.\]\s/.test(r.text),
+  });
+  if (rows.filter((r) => r.number).length < 2) return { lead: [], menu: rows.map((r) => line(r)), numbered: false };
+  const column = Math.min(...rows.filter((r) => r.number && !r.pointed).map((r) => r.from));
+  const option = (r: (typeof rows)[number]) => r.number > 0 && (r.from === column || (r.pointed && r.at === column));
+  const first = rows.findIndex(option);
+  const menu: MenuLine[] = [];
+  let last = rows[first]!.number - 1;
+  for (const r of rows.slice(first)) {
+    const above = menu.at(-1);
+    if (option(r)) {
+      if (r.number !== last + 1) return null;
+      last = r.number;
+      menu.push(line(r, NUMBER.exec(r.text)![0].length));
+    } else if (r.from >= above!.from) above!.under.push(r.row.trim());
+    // "Submit", under options that can be ticked. Anything else that stands there is not known, and no option.
+    else if (menu.some((m) => m.box)) menu.push(line(r));
+  }
+  return { lead: rows.slice(0, first).map((r) => r.row.trim()), menu, numbered: true };
+}
+
+/**
+ * An option's whole text, and what explains it. A long one goes on in the next row, where what explains it stands too: it goes on as
+ * long as the next word had no room any more. Where that is not clear the text gets longer, never shorter.
+ */
+function optionText(m: MenuLine, width: number, all: boolean): { text: string; explained: string } {
+  const plain = (rows: string[]) => rows.join(" ").replace(/[\s\ufffd]+/g, " ").trim();
+  let end = m.end;
+  let n = 0;
+  for (; n < m.under.length; n += 1) {
+    const row = m.under[n]!;
+    if (!all && end + 1 + row.split(" ")[0]!.length <= width - 4) break;
+    end = m.from + row.length;
+  }
+  return { text: plain([m.label, ...m.under.slice(0, n)]), explained: plain(m.under.slice(n)) };
+}
+
+/**
+ * The question Claude Code is asking in its window right now, if any, from the window's output: the last menu on
+ * its screen ("❯ No, exit / Yes, I trust this folder / Enter to confirm"), with nothing of its main screen below.
+ */
+export function readQuestion(raw: string): WindowQuestion | null {
+  // Most windows ask nothing: their output is not played for that.
+  if (!MENU_END.test(screenText(raw))) return null;
+  const screen = playWindow(raw);
+  const rows = Array.from({ length: screen.rows }, (_, y) => screen.row(y));
+  const lines = rows.map((l) => l.replace(/\s+/g, " ").trim());
   let end = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (MAIN_SCREEN.test(lines[i]!)) return null;
@@ -671,36 +867,26 @@ export function readQuestion(text: string): WindowQuestion | null {
   let i = end - 1;
   while (i >= 0 && !lines[i]) i -= 1;
   const block: string[] = [];
-  while (i >= 0 && lines[i]) {
-    block.unshift(lines[i]!);
+  while (i >= 0 && lines[i] && !RULE.test(lines[i]!)) {
+    block.unshift(rows[i]!);
     i -= 1;
   }
   // A hint under a long menu ("↑ 2 more lines") is not an option.
   while (block.length && /^[↑↓…]\s*\d+\s+more\b/i.test(block[block.length - 1]!.trim())) block.pop();
   // The question may sit right above numbered options, with no empty line between them
   // ("Do you want to proceed?" / "❯ 1. Yes" / "2. No").
-  const numbered = (l: string) => /^\d+\.\s/.test(l.replace(POINTER, "").trim());
-  const lead: string[] = [];
-  if (block.filter(numbered).length >= 2) while (block.length && !numbered(block[0]!)) lead.push(block.shift()!);
-  if (block.length < 2 || block.length > 9 || block.some((l) => l.length > 120)) return null;
-  const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
-  let selected = block.findIndex((l) => POINTER.test(l));
-  // What was drawn after the menu (the pointer, and moving it, redraws only the options).
-  const packed = (s: string) => s.replace(/\s+/g, "");
-  for (const l of lines.slice(end + 1)) {
-    if (!POINTER.test(l)) continue;
-    const shown = packed(l.replace(POINTER, "").replace(/^\d+\.\s*/, ""));
-    const k = options.findIndex((o) => packed(o) === shown);
-    if (k >= 0) selected = k;
-  }
-  if (selected < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
+  const read = block.length ? menuLines(block) : null;
+  if (!read) return null;
+  const { menu } = read;
+  // A question of several lines has a bar in front of each.
+  const lead = read.lead.map((l) => l.replace(/^│\s*/, "").replace(/\s+/g, " "));
   // The question: the text above the options, back to the line under the menu's top rule.
   const above: string[] = [];
   // Where its first line is, and how wide the window is (the rule goes from side to side).
   let top = i;
   let width = 0;
   for (let j = i; j >= 0 && above.length < 24; j -= 1) {
-    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) {
+    if (RULE.test(lines[j]!)) {
       width = lines[j]!.length;
       break;
     }
@@ -711,6 +897,16 @@ export function readQuestion(text: string): WindowQuestion | null {
   above.push(...lead);
   const all = above.join("\n");
   const title = above[0] ?? "";
+  const permission = /do you want to (?:proceed|make this edit|create|allow)/i.test(all);
+  const texts = menu.map((m) => optionText(m, width, permission || !width));
+  // Its field for an answer of one's own; while the cursor is on it, also by the keys named below.
+  const field = (k: number) => !permission && (FIELD.test(texts[k]!.text.replace(/^\[.\] /, "")) || (menu[k]!.pointed && /ctrl\+g to edit/i.test(lines[end]!)));
+  const places = texts.map((_, k) => k).filter((k) => !field(k));
+  const options = places.map((k) => texts[k]!.text);
+  const explained = places.map((k) => texts[k]!.explained);
+  if (options.length < 2 || options.length > 9 || (!read.numbered && options.some((o) => o.length > 120))) return null;
+  const at = menu.findIndex((m) => m.pointed);
+  if (at < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
   let command: string | undefined;
@@ -726,14 +922,17 @@ export function readQuestion(text: string): WindowQuestion | null {
     // Claude Code 2.1.357. In a git repository it asks about the whole repository, also from a folder or a worktree of it.
     kind = "trust";
     folder = folderUnder(lines, top, width);
-  } else if (/do you want to (?:proceed|make this edit|create|allow)/i.test(all)) {
+  } else if (permission) {
     // A permission prompt: the command it asks to run is in the box under "Run shell command".
     kind = "permission";
     command = commandAbove(lines, i);
   }
+  // The chat's own questions stand under "Ask": one may do without a "?", and at the end of several it shows the answers.
+  const own = kind === "other" && /^Ask\b/.test(title);
   // A menu that asks nothing (a list the person opened with a slash command, say) is not a question.
-  if (kind === "other" && !above.some((l) => /\?/.test(l))) return null;
-  const asked = [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
+  if (kind === "other" && !own && !above.some((l) => /\?/.test(l))) return null;
+  const whole = lead.join(" ");
+  const asked = own ? whole || above.slice(1).join(" · ") || title : /\?/.test(whole) ? whole : [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
   // The account question asks nothing with a "?": its title and who started it and who is signed in now.
   const accountLine = () => {
     const title = above.find((l) => /belongs to another/i.test(l)) ?? "This session belongs to another account";
@@ -754,8 +953,10 @@ export function readQuestion(text: string): WindowQuestion | null {
     ...(folder && { folder }),
     ...(command && { command }),
     options,
-    selected: Math.max(0, selected),
-    cursor: selected >= 0,
+    ...(explained.some(Boolean) && { explained }),
+    selected: Math.max(0, places.indexOf(at)),
+    stops: { at: Math.max(0, at), options: places },
+    cursor: at >= 0,
     signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}`,
   };
 }

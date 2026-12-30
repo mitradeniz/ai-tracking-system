@@ -240,7 +240,7 @@ There is no download server: the app updates the git clone it was installed from
 
 1. **Check.** `git fetch` in the clone; your branch is compared with the one it follows (usually `origin/main`). Nothing changes.
 2. **Update.** `update-macos.command` runs in the background: `git pull --ff-only`, then `install-macos.command`.
-3. **Rebuild and swap.** Locked dependencies, build, package, copy and sign beside the installed app, quit the app, swap the two, open the new version. If it stops before that, the installed app stays as it was and says so, and the next update installs what was already fetched.
+3. **Rebuild and swap.** Locked dependencies, build, package, copy and sign beside the installed app, quit the app and wait until it has ended (60 seconds at most, it is never killed), swap the two, open the new version and see that it stays open. If it stops before the swap, the installed app stays as it was and says so, and the next update installs what was already fetched.
 4. **Report back.** Progress in `~/.aitrack/update-status.json`, output in `~/.aitrack/update.log`.
 
 Only **fast-forward** updates: nothing is merged, rebased or overwritten, and local changes stop it (except a rewritten `package-lock.json`, which is restored). Running chats stop when the app restarts, so it asks first; interrupted runs go on with **Reply** or **Send**.
@@ -258,6 +258,8 @@ Only **fast-forward** updates: nothing is merged, rebased or overwritten, and lo
 | *The clone has local changes.* | Commit or stash them (`git stash`), then update. |
 | *Your clone and GitHub both have new commits.* | `git pull` in the clone, then update. |
 | *The update failed: …* | Read `~/.aitrack/update.log`, fix the cause (often an old Node.js or no network), try again. |
+| *… did not quit within 60 seconds* | Nothing was replaced. Quit the app yourself (if it does not answer: Option-Command-Escape), open it and update again. |
+| *The app did not open by itself* | The new version is installed: open it from Applications. |
 | It stays on *Updating…*, or says *Up to date* after an update that did not restart the app. | The updater before this fix stopped when more than 20 changes came at once. Double-click `update-macos.command` in your clone once: it installs what was fetched. |
 
 </details>
@@ -327,7 +329,7 @@ Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 <td width="380"><img src="docs/images/problems.png" alt="Task drawer: two problems the chat reported in plain words, each with a fix prompt, and the run's time, tool calls, context and tokens" width="380"></td>
 <td>
 
-**Problems, in plain words.** What a chat could not do, skipped or needs from you gets a red **!** on cards, lanes, *Needs you* and the floating window. Each comes with a **fix prompt** — edit, copy or send it in one click. A decision comes with the chat's options as buttons. Refused steps come on one card that says what each does and how risky it is, with **Allow and continue**. Mark a problem **Resolved** or **Ignore** it.
+**Problems, in plain words.** What a chat could not do, skipped or needs from you gets a red **!** on cards, lanes, *Needs you* and the floating window. Each comes with a **fix prompt** — edit, copy or send it in one click. A decision comes with the chat's options as buttons. Refused steps come on one card that says what each does and how risky it is, with **Allow and continue**. Mark a problem **Resolved** or **Ignore** it. What a **finished** task left open is not red: its card says *2 open notes*, and a question for you is listed apart, under *Done, with a question for you*.
 
 **Run details.** Time, tool calls, tokens, turns, list price and how full the context is.
 
@@ -415,7 +417,7 @@ More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cl
 | **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked, giving a permission with the fingerprint. [The whole list](mobile/README.md). |
 | **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
 | **Not tried** | Two real Macs on one project. A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
-| **Not there yet** | An iPhone app: its code has never been compiled. |
+| **Not there yet** | The iPhone app on a real iPhone: it builds and was tried in the simulator only. |
 
 ## 🧭 How it works
 

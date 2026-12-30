@@ -48,6 +48,8 @@ data class Draft(
  * "number": which pairing they belong to, since the app started; the screens start anew with another.
  */
 class Drafts(val number: Int = 0) {
+    /** What is open and being written in the vault: in memory only, like the images. */
+    val vault = VaultPages()
     private val all = mutableStateMapOf<String, Draft>()
     private val scope = MainScope()
     private var made = 0

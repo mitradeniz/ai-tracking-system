@@ -19,6 +19,11 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- To know which app a form is of, and by which key it is signed; and for the person to pick one for an item of the vault. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Xiaomi's own switch for apps that start by themselves. -->
         <package android:name="com.miui.securitycenter" />
     </queries>
@@ -48,6 +53,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Stays connected to the person's own server to show what waits for them; there is no push service." />
         </service>
+        <!-- Fills in from the vault in other apps, once the person has chosen this app for it in the system's settings. Only the system can ask it. -->
+        <service
+            android:name=".VaultFiller"
+            android:enabled="@bool/fills"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/fills" />
+        </service>
+        <!-- Over the app whose form it is, in that app's task. -->
+        <activity
+            android:name=".FillActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <receiver
             android:name=".Woken"
             android:exported="false">

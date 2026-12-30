@@ -53,10 +53,10 @@ Everything that makes a device do something is an envelope signed by the sender:
 
 | field | meaning |
 |-------|---------|
-| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove` |
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove`; for [the vault](#the-vault) `vault.release`, `vault.fill`, `vault.unlock`, `vault.read`, `vault.remove` |
 | `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
-| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`), `*` (`device.trust`, `device.revoke`) |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`, `vault.read`, `vault.remove`), the vault's service (`vault.release`, `vault.fill`, `vault.unlock`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
 
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
@@ -77,8 +77,8 @@ anything else is malformed, for all three:
 Other names than the ones described may be there and are passed over. The body of a `device.revoke`, of a
 `device.trust` and of a `project.remove` is checked with the envelope: `kid` is a device's id; `project` is a
 [project's id](#http-api-prefix-v1); `device` has its `kid`, which is the one its
-key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
-`strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
+key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app`, `browser` or `vault`, and
+`strong` as `true`, `false` or not at all (never `true` for a `vault`). What is missing or of another type is not guessed. The rules are in
 `packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
 three and to the vectors.
 
@@ -96,6 +96,7 @@ envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its pa
 | `device.enc` | `{enc}`: the signer's encryption key |
 | `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
 | `result` | `{cmd, box}`: how the command with id `cmd` went |
+| `vault.roster`, `vault.change`, `vault.join` | [the vault](#the-vault) |
 | `status` | `{to, box}`: [how the signing computer was doing](#how-a-computer-is-doing) at `iat`, for device `to` |
 
 ## Boxes: for one device
@@ -114,6 +115,7 @@ receiver's encryption key, with this `info`, which is also the additional data:
 | a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
 | [how a computer is doing](#how-a-computer-is-doing) | `aitrack-box-v1` | `status` |
 | a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
+| what is closed in [the vault](#the-vault) | `aitrack-vault-wrap-v1`, `aitrack-vault-release-v1` | [vault.md](vault.md#what-is-stored) |
 
 A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
 
@@ -781,7 +783,7 @@ what else it writes stays on the computer it was written on.
 Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
 `packages/server/src/cloud/asks.ts`):
 
-`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?}], waiting: […], fill}`
+`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?, watching?}], waiting: […], marks?, kept?, fill}`
 
 - **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
   and is a computer trusted by the reader.
@@ -790,9 +792,14 @@ Each computer writes one document per project for the person's other computers (
 - `tasks`: the tasks its own chats have (`dispatched`, `in_progress`, `blocked`, `review`, `failed`). `answer`: this computer
   takes `task.answer` for it now, by its state and its `policy.json`. `manager`: it takes `task.decide` too
   ([which questions](#the-managers-answer)); only then `last` has what the chat wrote last, cleaned, as the question may be about that.
+- `watching`: `{what, until?}`: the chat of a task in progress waits for something it started (CI, a deploy, a command) and goes on by itself.
+  `until` is when its computer looks again at the latest, known only of a chat in a Terminal window. A reader shows it by the rule below and only until
+  then: the task looks like one that watches here, and its manager is told that it is not stuck. Nobody but its own computer moves it on.
+- `marks`: [what was said about the tasks](#what-was-said-about-the-tasks).
+- `kept`: [what the manager keeps](#what-the-manager-keeps).
 - `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
   `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
-- **When**: as the board, about 3 seconds after something changed. `at` is in it, so it changes with all that its chats do and not only
+- **When**: as the board, about 3 seconds after something changed; at once when something was said about a task. `at` is in it, so it changes with all that its chats do and not only
   when one asks; `fill` makes it as long as the next 4 KB. Nothing is written while no other computer is trusted. For a project that
   `policy.json` leaves out, an empty one takes the place of what was there.
 - **Who reads it**: the other computers, with each connection, when the stream says that it changed, and when a `key` comes.
@@ -810,6 +817,119 @@ sends a `ping` first and nothing more when no answer comes within 8 seconds: not
 When it does not hear what became of an answer it says so; sent again, the same answer is still taken once.
 On a computer that does not manage the project no key counts as *strong* for a question or a message: what the person read there
 came from another computer's board.
+
+#### What was said about the tasks
+
+What the person or the manager said about a task and is neither an event nor in the plan: it is kept in `runners.json` of each computer, and the
+computers tell each other in `marks` of the document above (`packages/core/src/marks.ts`, `packages/server/src/cloud/marks.ts`):
+
+`{later: […], withPerson: […], phoneWords: […], firstUp: […]}`, each entry `{task, n, v}`
+
+| Kind | `v` | Is about |
+| --- | --- | --- |
+| `later` | `{at, by: person\|manager, note?, everyday?}` | held back until a time. `everyday`: said on a phone without the fingerprint |
+| `withPerson` | `{agent, since, kept?}` | the person works on it with its chat themselves: the manager leaves it alone |
+| `phoneWords` | a time | the newest words of the person about it came from a phone without the fingerprint: no reason for a right or an approval |
+| `firstUp` | its place, from 0 | put first |
+
+- **Every computer writes all it knows**, also what it heard from another one. So a third computer learns of it while the first is off.
+- **Which one counts**: the one with the higher `n`. `n` is the time of the change in milliseconds, or one more than the `n` known of that mark, whichever is
+  higher. So a change by somebody who had seen the other one always counts, also with a clock that is behind; of two that did not know of each
+  other (at the same moment, or without a connection) the later one by the clocks. With the same `n` all pick the same: one that says something before
+  one that was taken away, then the greater of the two when compared as text.
+- **Taken away** is `v: null` with its own `n`, so an older record never brings a mark back. The newest 300 of each kind are kept. What was
+  there before this version counts as `n: 1`.
+- **A task that has begun is not held back**: when a mark `later` comes for one that a chat here has begun, this computer takes it away again, and says so.
+- `withPerson` ends for all when the task is done or goes on with another chat after `since`. A computer that does not know the task, or has it with
+  another chat, does not show the mark and does not take it away either: it may be behind.
+- **In which order**: a computer writes this document before the events and the plan that go out after it, and the reader reads it before it takes in events
+  (other than `progress` and `note`) or a new plan. Else a task that was let go for tomorrow would be free there before that is known. A computer
+  that begins to manage a project reads it first, and one that gives a project away has written it.
+- **How often it is read**: with each connection; when the hub names it as changed; that of the writer before events or a new plan; and all of them before
+  this computer manages the project. Not again only because all is looked at: the hub limits how much a device may ask, and there is one for each project and computer.
+- **Limits of a reader**: the first 1000 entries of each kind; one with an unknown shape, a task id that is none, a time more than 367 days ahead or an `n` above
+  2^52 is left out. Notes are cleaned like all words, going out and coming in. An older version ignores `marks` and `watching`; what it says itself stays on it.
+
+**What is told and what is not** (looked through on 2026-12-29):
+
+| State | | Why |
+| --- | --- | --- |
+| Held back until a time, who, why | told | else the computer that takes over sends it early |
+| With the person or the manager | told | else the manager there answers and moves on what the person kept |
+| What a chat watches, until when | told | else it looks like one that stopped |
+| Put first | told | the order is the project's |
+| Last words from a phone without the fingerprint | told | else the manager there takes them for a reason to give a right |
+| Waits for other tasks; status, problems | was told | in the events |
+| What a chat asks, whether the manager may answer | was told | this document |
+| Order, chats, who works on what, cowork | was told | [the plan](#the-plan) |
+| The manager's standing notes, what it left for the person | told | [by a rule of their own](#what-the-manager-keeps) |
+| The manager's last looks: what it did, its conversations with the person, what it approved | stay | [why](#what-the-manager-keeps) |
+| What chats checked (`facts`) | stays | mostly about that computer: what is installed, what works there |
+| Stopped chats, a chat just asked how it goes, usage limits | stay | about a run, a window or an account there; the limits are in [`status`](#how-a-computer-is-doing) for sharing out |
+| Why a task is where it is (`placed`) | stays | said by the one that gave it out, for its screen |
+| Access and run settings, automatic dispatch, how many at once, saving, folders, templates for new chats | stay | each computer's own, set by the person there |
+| Conversations, session prompts and usage, texts a window has not taken yet, locks, keys | stay | mean nothing elsewhere, or must not leave |
+
+#### What the manager keeps
+
+The manager has no conversation of its own: it goes by its standing notes (*What it keeps in mind*), and leaves alone what it left for the person. Both
+are kept in `manager/<project>.json` of each computer, and the computers tell each other in `kept` of the document above
+(`packages/core/src/kept.ts`, `packages/server/src/cloud/kept.ts`, `packages/server/src/runners/kept.ts`):
+
+`{notes: [{id, n, v: {text, at, by} | null}], left: [{task, n, v: {at, event, message?, everyday?}}], project?: {n, at, texts}}`
+
+**Which note is whose.**
+
+| A note | Counts |
+| --- | --- |
+| of the project: every new one, unless it is said to be of this computer | on every computer, for whichever manages the project |
+| of one computer: the person ticked *Only this computer*, or the manager wrote it as one (`{"text": "…", "here": true}`) | there only. It is not in the document at all |
+| with something in it that [`words`](../../packages/server/src/cloud/words.ts) would take out: a folder on this computer, a key, a password | there only, and shown as such. A rule is never told in other words than it was written in: "leave ~/old alone" is not "leave old alone" |
+| from before this version, by the person | as one of the project, with `n: 1` |
+| by the manager from before this version, or from when the person had no other computer | there only: nobody was asked whether it is about the project or that computer. The manager is told so, and makes it one of the project by keeping the same words again |
+
+The person moves a note from one to the other in the app; one that they placed is not moved by the manager by itself. A note that becomes one of a computer is
+taken away for the others.
+
+**Two computers change the same.** `n` is counted [as for the tasks](#what-was-said-about-the-tasks): the higher one counts, and one above the known one is higher whatever the
+clocks say. `id` is made from the note's words (the first 32 hex digits of the SHA-256 of them in small letters), so the same rule written on two computers is one note, and taking it away takes
+it away on both. A reader leaves out an entry whose `id` is not that of its words.
+
+**Who said it** is `by`, from the least to the most:
+
+| `by` | |
+| --- | --- |
+| `manager` | the manager by itself |
+| `phone` | the manager, in a look at a message from a phone without the person's fingerprint |
+| `asked` | the manager, in a look at a message of the person that counts in full |
+| `person` | the person, in the app |
+
+When both computers have the note, the one with more of this stays with the higher `n`, whichever that came from. So a manager that writes the same words by itself, on a computer that had not
+heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full. With the same `n` the greater `by` counts, then the earlier `at`.
+As before, a message without the fingerprint drops only notes marked `phone`, and the manager drops one of the person only when they ask for it.
+
+**Taken away** is `v: null` with its own `n`: an older record does not bring a note back, nor does a computer that was off. The newest 300 are kept.
+
+**At most 20** notes of the project, the same ones on every computer, and at most 20 that are only one computer's: neither pushes out the other, so what is
+to be left alone on one computer is not lost to rules from elsewhere. With one computer it is 20 in all, as before. When there are more, also when two computers come together that each had their own, these go first: `phone`, `manager`, `asked`, `person`,
+of each the oldest. One that is pushed out counts as taken away. So a note of the person goes only when there are more than 20 of theirs.
+
+**No note gives a right.** What the manager may do is what is set on the computer it runs on. The app asks no note about that, and what an action needs is checked there as before. The manager is told which notes
+came from another computer, and that one that speaks of a right is no reason for it.
+
+**What it left for the person.** `left` has the task, what the manager wrote (`message`, cleaned, at most 500 characters), whether that was after a message without the fingerprint (`everyday`), and `event`: the last event of the task that is
+not a note. It counts while that is still the last one on the reader's board, as events have the same `id` everywhere: once the chat reports again or the person answers, it is about nothing any more, and nobody has to take it away. A computer writes only the ones that count on its own board, at most 100.
+What only the settings of a computer refused its manager is not told: those of the other one say what may be done there.
+The other computers show it to the person as left for them, also where the manager is off. A manager that takes the project over leaves such a task alone, until
+something changes there, the person asks it about the task, or they change what it may do on that computer.
+`project` is what its last look left that is about no task, at most 3 texts: the look that ended last, on whichever computer, takes the place of the one before.
+
+**The last looks stay** on their computer: what a look did, its conversations with the person, its approvals, the steps it took. They are long and many (fifty looks, with the person's
+messages and images), full of folders and commands of that computer, and of refusals by the settings there, which a manager with other settings would take for its own. What of them matters elsewhere is told already: what was
+done is in the events and the plan, what holds longer is a standing note, and what waits for the person is `left`. The price: after a takeover the manager does not know what the person last talked about with it, unless it kept a note.
+
+**An older version** ignores `kept`, and what is noted there stays there. Once it is updated its notes count as said above, and it gets those of the others.
+A note that the person took away there before the update comes back if another computer still has it: nobody told that it was taken away.
 
 #### The manager's answer
 
@@ -947,6 +1067,8 @@ A task:
 | `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started); not what was written to it |
 | `at?` | when something last happened to it |
 | `later?` | `{at, by: person\|manager, note?}`: held back until then |
+| `withPerson?` | `{agent, since, kept?}`: the person works on it with its chat themselves, and the manager leaves it alone. `kept`: they said so, and did not only write to it |
+| `watching?` | `{what, until?}`: its chat waits for something it started and goes on by itself; `until`: at the latest then its computer looks. Also of a chat on another computer |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
 | `away?` | why it is `ready` and waits for a chat on another computer: `[{why?, name?, until?}]`, one for each computer (at most 10), the one its chat worked on last first. More below |
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
@@ -1072,6 +1194,20 @@ and nothing else: with anything in `args` it is `invalid`. The computer knows th
 - A computer refuses an action it does not know. So something new a command should do is a new action, not a
   new argument of an old one.
 
+## The vault
+
+Passwords that only phones open. It has a place of its own on the hub and belongs to no project. Why it is as it is, and what each field means: [vault.md](vault.md#what-is-stored). In short:
+
+- **Who is in it** says a chain of `vault.roster` records, each signed by a phone that the one before has (or once by the recovery kit). Neither the hub's list of devices nor a computer's trust list makes anybody a member.
+- **What happened** says a chain of `vault.change` records for each phone, signed by its *strong* key; each names the items it changes by the SHA-256 of their closed text.
+- **Every reader checks both chains itself**, in the same order and with the same words. A computer's key counts for nothing in them.
+- The five envelopes of the vault have just the fields they need: `{vault}` for `vault.unlock`, `vault.read` and `vault.remove`, for `vault.release` [the answer to a request](vault.md#messages), and for `vault.fill` `{vault, req, box}`, [the answer for a form in the browser](vault.md#filling-in-the-macs-browser).
+- **Other names than the described ones are not passed over here**: they make it malformed.
+- **A device of the kind `vault`** is the vault's service on a Mac. It signs in, has a stream, sends and takes commands and reads of its vault what is open to chats. All else the hub refuses it with `403` ([the table](vault.md#the-device-kind-vault)). No computer or phone
+  puts it into its trust list.
+
+The examples that TypeScript, Go and Kotlin hold to, right and wrong ones: `protocol/vectors/vault.json` (made by `scripts/vault-vectors.ts`).
+
 ## HTTP API (prefix `/v1`)
 
 Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`. Keep one session and
@@ -1080,7 +1216,7 @@ once, 30 a minute, shared by all behind the same address), and a device's 21st s
 again only after a `401`; after a `429` wait. A computer that is refused a session asks for none for 5 seconds,
 whoever in the app wants one.
 
-The body of a request is one JSON value in UTF-8. The lists in it, `events` and `grants`, stand there once and hold
+The body of a request is one JSON value in UTF-8. The lists in it, `events`, `grants`, `rosters` and `bodies`, stand there once and hold
 only objects. Anything else is refused with `400`, and nothing of it is saved.
 
 What a computer could not send (a board, the manager's state, events, a key, or its look at the device list) goes
@@ -1093,7 +1229,7 @@ device taken out meanwhile gets none.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser\|vault, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
@@ -1116,6 +1252,7 @@ device taken out meanwhile gets none.
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
 | `PUT /status` | session, of a computer | `{records}` (≤ 200): `status` records signed by the session's device, one for each device it trusts, each closed and at most 8 KB. They take the place of all it said before; one for a device that is not active is left out |
 | `GET /status` | session | `{records}`: what each computer said last to this device |
+| `/vaults`, `/vaults/{id}/…` | members, by the vault's roster | [the vault](vault.md#where-vaults-are). An older hub answers `404` |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
 
 ### Who is connected
@@ -1193,6 +1330,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
+| [vaults](vault.md#where-vaults-are) | 20, and 3 made by one phone; of each 1,000 items and 32 MB, 20,000 changes, 500 rosters. Nothing makes room: the answer is `507`. An item that is replaced or deleted is deleted at once. Of a vault that was removed, the signature that removed it (the last 100) |
 | how computers are doing | the last `status` record of each computer for each device, 200 of one computer; in memory only |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
@@ -1228,6 +1366,7 @@ hands it on to nobody.
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
 | `status` | `{record}`: [how another computer is doing](#how-a-computer-is-doing), closed for this one. Only to computers |
+| `vault` | `{vault, roster, seq, kit?}`: something is new in [a vault](#the-vault); only to its members |
 | `project` | `{project, state: "removed"}`: it is not on the hub any more. A phone reads the list again; a computer that still has it open makes it anew |
 
 A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and

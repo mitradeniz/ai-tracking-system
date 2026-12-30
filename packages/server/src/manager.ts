@@ -121,7 +121,11 @@ export class ProjectManager extends EventEmitter {
 
   /** What a chat reports with: the report follows it. */
   get reportCommand(): string | undefined {
-    return this.chats && `${shq(this.chats.tell)} report --server ${this.serverUrl}`;
+    return this.chats && this.reportWith(this.chats);
+  }
+
+  reportWith(chats: ChatFiles): string {
+    return `${shq(chats.tell)} report --server ${this.serverUrl}`;
   }
 
   constructor(readonly store: Store) {

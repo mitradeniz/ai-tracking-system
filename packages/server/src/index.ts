@@ -18,7 +18,9 @@ import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { readHere } from "./cloud/here.ts";
 import { infoActions } from "./cloud/info.ts";
-import { askedThere } from "./cloud/asks.ts";
+import { askedThere, watchedThere } from "./cloud/asks.ts";
+import { keptDoc } from "./cloud/kept.ts";
+import { marksDoc } from "./cloud/marks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { requestsHere } from "./cloud/requests.ts";
 import { taskActions } from "./cloud/tasks.ts";
@@ -150,8 +152,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
-  const readiness = new Readiness(manager, (key) => runs.store.project(key).chats, dataDir, options.ready);
+  const infos = new ProjectInfos(manager, dataDir, { ...options.projectInfo, own: (key) => runs.ownPlaces(key) });
+  const readiness = new Readiness(manager, (key) => runs.store.project(key).chats, dataDir, { ...options.ready, chatsUser: (key) => runs.ownUser(key) });
   const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);
@@ -223,11 +225,18 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     },
     chats: (key, allow) => {
       try {
-        return chatsDoc({ ...boardState(key), allow });
+        const marks = marksDoc(runs.store.marks(key));
+        const kept = keptDoc(supervisor.tells(key));
+        return chatsDoc({ ...boardState(key), allow, ...(marks && { marks }), ...(kept && { kept }) });
       } catch {
         return null;
       }
     },
+    marks: async (key, marks) => {
+      // One that was put off or the person's is not for the manager here any more, or is again.
+      if (await runs.takeMarks(key, marks)) supervisor.schedule(key);
+    },
+    kept: (key, kept) => supervisor.takeKept(key, kept),
     manager: (key) => {
       try {
         return managerDoc(supervisor.state(key));
@@ -307,6 +316,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
   runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});
+  runs.watchedThere = (key, board) => (cloud ? watchedThere(board, cloud.theirChats(key)) : {});
+  // Also while the cloud is off: they are told once it is on again.
+  runs.tellsOthers = () => (latest?.trust ?? trusted)?.list().some(isComputer) === true;
+  runs.store.onSaid = (key) => cloud?.saidHere(key);
+  supervisor.onKept = (key) => cloud?.saidHere(key);
   runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);

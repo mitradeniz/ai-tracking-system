@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "./api.ts";
 import { openStream } from "./stream.ts";
 import type { T } from "./i18n.ts";
-import { agentName, atWork, buildModel, problemsOf, type AtWork } from "./model.ts";
+import { agentName, atWork, buildModel, problemsNow, type AtWork } from "./model.ts";
 import { waitingForYou } from "./waiting.ts";
 
 /** One project a manager runs, as the eye's tabs show it. */
@@ -45,7 +45,7 @@ export function useEyeOverview(projects: ProjectSummary[], t: T, enabled = true)
         if (!model || !alive) return;
         const counts = model.detail.board?.counts;
         const total = counts?.total ?? 0;
-        const problems = [...model.snap.values()].filter((s) => s.status === "failed" || problemsOf(model, s, tRef.current).length > 0).length;
+        const problems = [...model.snap.values()].filter((s) => s.status === "failed" || problemsNow(model, s, tRef.current).length > 0).length;
         const work = atWork(model, tRef.current).map((w) => ({ ...w, name: agentName(model, w.agent), title: model.task.get(w.task)?.title ?? "" }));
         const entry: EyeProject = {
           key,

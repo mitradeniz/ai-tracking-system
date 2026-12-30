@@ -101,7 +101,7 @@ describe("changing something", () => {
     const body = { autoDispatch: true, maxConcurrent: 3, enabled: true, yours: false, scope: "project", ids: [], at: null, issues: [{ title: "x", index: 0 }], state: "resolved", closeDone: true, extraDirs: "/x" };
     const names = Object.getOwnPropertyNames(Object.prototype);
     const taken = new Set<string>();
-    for (const name of ["__proto__", "constructor"]) {
+    for (const name of ["__proto__", "constructor", "nobody"]) {
       await Promise.all(all.map(async ({ method, at }) => {
         const { status } = await call(method, at.replace(key, name), app.controlToken, body);
         if (status < 400) taken.add(at.slice(at.lastIndexOf("/") + 1));

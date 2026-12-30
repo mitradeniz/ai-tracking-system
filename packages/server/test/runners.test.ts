@@ -1,11 +1,11 @@
-import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectFileSchema, serializeProject } from "@aitrack/core";
+import { computeBoard, ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
@@ -17,7 +17,7 @@ import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { ProjectGenerator } from "../src/runners/generate.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { asMessage, asRemoteMessage, menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
+import { asMessage, asRemoteMessage, menuKeys, pasteKeys, playWindow, promptArgument, readQuestion, RELAY, relayPython, sameFolder, showTerminalWindow, shq, terminalAppName, terminalScript, windowTitle, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS, type TaskIssue } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -120,6 +120,23 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
     await new Promise((r) => setTimeout(r, 60));
   }
   throw new Error(`${task} stayed ${last}, expected ${status}`);
+}
+
+/**
+ * The manager's first look with full authority, when it has ended, and what it was told. Not the next one in the log:
+ * the manager also looks by itself, and a look that began before it had the authority does without.
+ */
+async function lookWithAuthority(): Promise<{ run: any; prompt: string }> {
+  let found: { run: any; prompt: string } | undefined;
+  await until(async () => {
+    const prompts = (await invocations()).map((i) => i.stdin).filter((p) => p.includes("You are the manager"));
+    const n = prompts.findIndex((p) => p.includes("FULL AUTHORITY"));
+    // The log has the newest look first; each look starts its CLI once.
+    const run = n < 0 ? undefined : (await call("GET", `/api/projects/${key}/runners`)).json.manager.log.at(-1 - n);
+    if (run?.state === "done") found = { run, prompt: prompts[n]! };
+    return Boolean(found);
+  }, 15000);
+  return found!;
 }
 
 async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
@@ -842,6 +859,102 @@ describe("agent runners", () => {
     }
   });
 
+  it("closes the open problems of finished tasks, several in one look, and does nothing else on them", { timeout: 40000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+    const look = async (actions: unknown[], text = "bitenlerdeki sorunları kapat") => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await state()).manager.log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text });
+      let m = (await state()).manager;
+      for (let i = 0; i < 250 && !(m.log.length > before && m.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        m = (await state()).manager;
+      }
+      return m.log[0].actions as { type: string; task?: string; ok: boolean; detail: string }[];
+    };
+    const told = async () => [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+    const issues = async (id: string) => ((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === id).issues as { state?: string }[]).map((i) => i.state ?? "open");
+    const report = (task: string, status: string, titles: string[]) =>
+      call("POST", "/api/report", { task, status, summary: "made", issues: titles.map((title, i) => ({ title, kind: i ? "warning" : "needs-you" })) });
+    try {
+      await report("T1", "done", ["Which size?", "Not tried on a phone"]);
+      await report("T3", "done", ["Send the branch?", "Already sent"]);
+      expect([await statusOf("T1"), await statusOf("T3")]).toEqual(["done", "done"]);
+      // Only by themselves they do not wake the manager.
+      await call("POST", `/api/projects/${key}/runners/a`, { runner: { provider: "codex", binary: FAKE, workdir: dir } });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      const attention = () => (running.supervisor as unknown as { attention: (...a: unknown[]) => unknown[] }).attention(key, running.manager.context(key).board, { enabled: true, fullAuthority: true });
+      expect(attention()).toEqual([]);
+      let actions = await look([
+        { type: "close", task: "T1", issues: [7] },
+        { type: "close", task: "T1", issues: [0, 1], state: "ignored" },
+        { type: "close", task: "T3", issues: [1], state: "resolved" },
+      ]);
+      expect(actions).toMatchObject([
+        { type: "close", ok: false, detail: "No such open problem." },
+        { type: "close", task: "T1", ok: true, detail: "ignored: Which size?; Not tried on a phone" },
+        { type: "close", task: "T3", ok: true, detail: "resolved: Already sent" },
+      ]);
+      expect([await issues("T1"), await issues("T3")]).toEqual([["ignored", "ignored"], ["open", "resolved"]]);
+      // What it was shown: the numbers and titles, and the rule.
+      const prompt = await told();
+      expect(prompt).toMatch(/^- T1 \| One: \[0\] Which size\? · \[1\] Not tried on a phone$/m);
+      expect(prompt).toMatch(/^- T3 \| Three: \[0\] Send the branch\? · \[1\] Already sent$/m);
+      expect(prompt).toContain('"close" is the only action');
+      // Nothing but closing problems is done on them, with full authority too.
+      actions = await look([
+        ...["reply", "approve", "merge", "revise", "choose", "grant", "resend", "wait", "allow"].map((type) => ({ type, task: "T1", text: "x", note: "#5", issue: 0, choice: 0, for: ["T2"] })),
+      ]);
+      expect(actions).toHaveLength(9);
+      expect(actions.map((a) => [a.ok, a.detail])).toEqual(actions.map(() => [false, "Finished: only its open problems can be closed."]));
+      expect([await statusOf("T1"), await statusOf("T3")]).toEqual(["done", "done"]);
+      // Held back until a time, and with a chat at work on it: as before.
+      await running.runs.store.setLater(key, "T3", { at: new Date(Date.now() + 3_600_000).toISOString(), by: "person" });
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+      expect(await told()).not.toContain("- T3 | Three: [0]");
+      await running.runs.store.setLater(key, "T3", null);
+      const health = running.runs.health.bind(running.runs);
+      running.runs.health = (k) => [...health(k), { run: "r-x", agent: "b", task: "T3", provider: "claude", where: "background", minutes: 1, last: [] }];
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+      running.runs.health = health;
+      // The person talks with its chat themselves.
+      const yours = running.runs.withPerson.bind(running.runs);
+      running.runs.withPerson = (k) => new Map([...yours(k), ["T3", { agent: "b", since: "2026-01-01T00:00:00Z" }]]) as never;
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: expect.stringMatching(/^The person talks with b about T3 themselves/) });
+      expect(await told()).not.toContain("- T3 | Three: [0]");
+      running.runs.withPerson = yours;
+      expect(await issues("T3")).toEqual(["open", "resolved"]);
+      // One in progress that asks nothing is not touched either.
+      await call("POST", `/api/projects/${key}/events`, { task: "T2", type: "started", agent: "a" });
+      await call("POST", "/api/report", { task: "T2", status: "progress", summary: "going on", issues: [{ title: "Not tried", kind: "warning" }] });
+      actions = await look([{ type: "close", task: "T2", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("shows a limited number of problems of finished tasks, those of the tasks the message names first, and only for a message", async () => {
+    const { managerPrompt, parseAnswer } = await import("../src/runners/supervisor.ts");
+    const many = ProjectFileSchema.parse({ ...project, tasks: Array.from({ length: 70 }, (_, i) => ({ id: `D-${i}`, title: `Done ${i}`, agent: "a", prompts: ["p"] })) });
+    const events = many.tasks.map((t, i) => ({ id: `e${i}`, ts: new Date(Date.now() - 1000 + i).toISOString(), task: t.id, type: "done", issues: [{ title: `First ${i}`, kind: "warning" }, { title: `Second ${i}`, kind: "needs-you" }, { title: "Closed", kind: "error", state: "ignored" }] }));
+    const board = computeBoard(many, events as never);
+    const text = managerPrompt(many, board, [], { enabled: true } as never, ["D-69'daki sorunları kapat"], [], [], { finished: board.tasks });
+    const lines = text.split("\n").filter((l) => /^- D-\d+ \| Done/.test(l));
+    expect(lines).toHaveLength(60);
+    expect(lines[0]).toBe("- D-69 | Done 69: [0] First 69 · [1] Second 69");
+    expect(text).toContain("(20 more of them are not shown;");
+    expect(managerPrompt(many, board, [], { enabled: true } as never)).not.toContain("FINISHED TASKS WITH OPEN PROBLEMS");
+    // Its other steps are limited as before; closing on many tasks is not cut off by that.
+    const actions = [...Array.from({ length: 60 }, (_, i) => ({ type: "close", task: `D-${i}`, issues: [0] })), ...Array.from({ length: 50 }, () => ({ type: "reply", task: "T1", text: "x" }))];
+    const read = parseAnswer(JSON.stringify({ actions })).actions;
+    expect([read.filter((a) => a.type === "close").length, read.filter((a) => a.type === "reply").length]).toEqual([60, 40]);
+  });
+
   it("acts with the person's authority only when given: grants what a sandbox kept out, moves a task, takes a duplicate out", { timeout: 30000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "sandbox";
@@ -876,16 +989,18 @@ describe("agent runners", () => {
       expect(plain).toContain("[needs permission (read from the problem): network]");
       expect(plain).not.toContain("FULL AUTHORITY");
 
+      // It looks once more before it has the authority: that changes nothing, and is not the look waited for below.
+      await call("POST", `/api/projects/${key}/manager/run`, {});
+      state = await looks(2);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["grant:false", "drop:false", "assign:false"]);
+
       // With full authority it does them; the chat goes on in its conversation.
       process.env.FAKE_SCENARIO = "done";
       const on = await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
       expect(on.json.settings).toMatchObject({ fullAuthority: true });
-      state = await looks(2);
-      const run = state.log[0];
+      const { run, prompt } = await lookWithAuthority();
       expect(run.actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["grant:true", "drop:true", "assign:true"]);
       expect(run.actions[0].detail).toBe("network");
-      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
-      expect(prompt).toContain("FULL AUTHORITY");
       expect(prompt).toContain('{"type":"grant"');
       // It remembers its last looks: what it was refused before.
       expect(prompt).toContain("YOUR RECENT LOOKS");
@@ -904,6 +1019,54 @@ describe("agent runners", () => {
       expect(detail.events.some((e: { message?: string }) => e.message === "Manager: moved to a — Agent A has the browser")).toBe(true);
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("looks again when the person gives it full authority, or a rule, while it is looking", { timeout: 30000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "sandbox";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "grant", task: "T1" }], summary: "T1 needs the network." });
+    const manager = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const prompts = async () => (await invocations()).map((i) => i.stdin).filter((p) => p.includes("You are the manager"));
+    /** The manager's next look waits until it is let go. */
+    const held = (name: string) => {
+      process.env.FAKE_UNTIL = path.join(dir, name);
+      return () => writeFileSync(path.join(dir, name), "");
+    };
+    try {
+      await setRunner("a", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+      await waitFor("T1", "blocked");
+      const first = held("first");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE });
+      await until(async () => (await prompts()).length === 1);
+      // The look going on began without the authority, and ends without it.
+      process.env.FAKE_SCENARIO = "done";
+      delete process.env.FAKE_UNTIL;
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
+      expect((await manager()).running).toBe(true);
+      first();
+      const { run } = await lookWithAuthority();
+      expect(run.actions).toMatchObject([{ type: "grant", ok: true, detail: "network" }]);
+      expect((await manager()).log.at(-1).actions).toMatchObject([{ type: "grant", ok: false }]);
+      await waitFor("T1", "done");
+
+      // The same for a rule: the look going on has not read it.
+      await until(async () => !(await manager()).running);
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "Nothing to do." });
+      await running.manager.addEvent(key, { type: "dispatched", task: "T3", agent: "b" }, "runner");
+      const second = held("second");
+      const before = (await prompts()).length;
+      await running.manager.addEvent(key, { type: "blocked", task: "T3", agent: "b", reason: "Which colour?" }, "hook");
+      await until(async () => (await prompts()).length === before + 1);
+      delete process.env.FAKE_UNTIL;
+      await call("POST", `/api/projects/${key}/manager/notes`, { text: "Colours are always blue." });
+      second();
+      await until(async () => (await prompts()).length === before + 2);
+      expect((await prompts()).slice(before).map((p) => p.includes("Colours are always blue."))).toEqual([false, true]);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+      delete process.env.FAKE_UNTIL;
     }
   });
 
@@ -992,7 +1155,9 @@ describe("agent runners", () => {
       const args = manager.args.join(" ");
       expect(args).toContain("Bash(ps:*)");
       expect(args).toContain("Bash(docker ps:*)");
-      expect(args).toContain("Bash(git status:*)");
+      // git only where the app says, never by the settings of a folder a chat works in.
+      expect(manager.args.slice(0, manager.args.indexOf("--disallowedTools")).join(" ")).not.toMatch(/Bash\(git (?!-C )/);
+      expect(manager.args.slice(manager.args.indexOf("--disallowedTools"))).toEqual(expect.arrayContaining(["Bash(git status:*)", "Bash(*--output*)"]));
       expect(manager.args).toContain(path.join(dir, "data", "runs"));
       await waitFor("T1", "blocked");
       const t1 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T1");
@@ -2794,6 +2959,17 @@ describe("Terminal runs (computer use)", () => {
     }
   }
 
+  /** What Claude Code draws when the cursor of its menu goes to an option: the sign in front of the two rows. */
+  const pointTo = (drawn: string, option: string): string => {
+    const screen = playWindow(drawn);
+    const rows = Array.from({ length: screen.rows }, (_, y) => screen.row(y));
+    const from = rows.findLastIndex((r) => /^\s*❯ /.test(r));
+    const to = rows.findLastIndex((r) => r.replace(/^[\s❯]*(?:\d+\.\s+)?/, "") === option);
+    const go = (rows: number) => (rows ? `\x1b[${Math.abs(rows)}${rows > 0 ? "B" : "A"}` : "");
+    const column = rows[from]!.indexOf("❯") + 1;
+    return `${go(from - screen.y)}\x1b[${column}G ${go(to - from)}\x1b[${column}G\x1b[38;5;153m❯\x1b[39m${go(screen.y - to)}\x1b[${screen.x + 1}G`;
+  };
+
   /** Stands in for a window's relay: a process for its pid, the relay's marker, and a file that keeps what is typed. */
   const sleepers: ChildProcess[] = [];
   const echoes: ReturnType<typeof setInterval>[] = [];
@@ -2825,7 +3001,7 @@ describe("Terminal runs (computer use)", () => {
             const fresh = keys.slice(seen);
             seen = keys.length;
             const moves = (fresh.match(/\x1b\[B/g)?.length ?? 0) - (fresh.match(/\x1b\[A/g)?.length ?? 0);
-            const q = readQuestion(screenText(drawn()));
+            const q = readQuestion(drawn());
             if (!q) {
               line.keys(fresh);
               draw();
@@ -2833,9 +3009,9 @@ describe("Terminal runs (computer use)", () => {
             }
             if (!moves) return;
             // Lost: Claude Code draws its menu again as it was.
-            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, drawn() + dialogs.addDirCursor357!);
+            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, drawn() + pointTo(drawn(), q.options[q.selected]!));
             const at = Math.max(0, Math.min(q.options.length - 1, q.selected + moves));
-            writeFileSync(`${ctl}.screen`, drawn() + `\r\x1b[1C\x1b[2A\x1b[38;5;153m❯\x1b[4G${q.options[at]}\x1b[39m\r\n`);
+            writeFileSync(`${ctl}.screen`, drawn() + pointTo(drawn(), q.options[at]!));
           } catch {
             // Gone.
           }
@@ -2847,8 +3023,9 @@ describe("Terminal runs (computer use)", () => {
       pid: sleeper.pid!,
       typed: () => readFile(`${ctl}.in`, "utf8"),
       show: async (screen) => {
-        writeFileSync(`${ctl}.screen`, drawn() + screen);
-        if (!readQuestion(screenText(drawn()))) draw();
+        // What stood there goes before it asks something, or asks it anew.
+        writeFileSync(`${ctl}.screen`, drawn() + (readQuestion(screen) ? "\x1b[2J\x1b[H" : "") + screen);
+        if (!readQuestion(drawn())) draw();
       },
       line,
       /** Typed in the window by the person: the tracker's pipe does not have it. */
@@ -3518,6 +3695,47 @@ describe("Terminal runs (computer use)", () => {
     expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
   });
 
+  it.skipIf(process.platform !== "darwin")("puts the chats' Terminal windows in order, and only those", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    const mac = running.runs.tidyMac;
+    const read: string[][] = [];
+    const moved: number[][] = [];
+    const windows = [
+      { id: 7, x: 1100, y: 200, w: 860, h: 499, inDock: false },
+      { id: 8, x: 1150, y: 90, w: 860, h: 499, inDock: false },
+      { id: 9, x: 300, y: 90, w: 860, h: 499, inDock: true },
+    ];
+    running.runs.tidyMac = {
+      read: async (ttys) => (read.push(ttys), await new Promise((r) => setTimeout(r, 300)), { windows, screens: [{ x: 0, y: 39, w: 2056, h: 1236 }], title: 32 }),
+      move: async (placed) => (moved.push(...placed.map((p) => [p.id, p.x, p.y])), placed.length),
+    };
+    const tidyUp = (token = true) => call("POST", "/api/windows/tidy", {}, token);
+    try {
+      expect((await tidyUp(false)).status).toBe(401);
+      // No chat has a window: Terminal is not even asked.
+      expect((await tidyUp()).json).toEqual({ arranged: 0, kept: 0 });
+      expect(read).toEqual([]);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      const relay = await fakeRelay(opened[0]!.file);
+      running.runs.ttyOf = async (pid) => (pid === relay.pid ? "/dev/ttys009" : null);
+      const typed = await relay.typed();
+      // Pressed twice: done once.
+      expect((await Promise.all([tidyUp(), tidyUp()])).map((r) => r.json)).toEqual(Array(2).fill({ arranged: 2, kept: 1 }));
+      expect(read).toEqual([["/dev/ttys009"]]);
+      expect(moved).toEqual([[7, 1172, 73], [8, 1196, 39]]);
+      expect(await relay.typed()).toBe(typed);
+      // Terminal does not answer, and macOS does not allow it: said so, and the app goes on.
+      running.runs.tidyMac = { ...running.runs.tidyMac, read: () => Promise.reject(new Error("Command failed: osascript")) };
+      const late = await tidyUp();
+      expect([late.status, late.json.error]).toEqual([504, expect.stringMatching(/^Terminal did not answer in time/)]);
+      running.runs.tidyMac = { ...running.runs.tidyMac, read: () => Promise.reject(new Error("Not authorized to send Apple events to Terminal. (-1743)")) };
+      expect((await tidyUp()).status).toBe(403);
+    } finally {
+      running.runs.tidyMac = mac;
+    }
+  });
+
   it("has macOS ask when a chat gets Terminal windows, and says in the app what waits or was refused", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     let says: Allowed = "asks";
@@ -3836,7 +4054,10 @@ describe("Terminal runs (computer use)", () => {
     const relay = await fakeRelay(opened[0]!.file, { deaf: true });
     let [seen, at, ended] = [0, 0, ""];
     const waiting: string[] = [];
-    const menu = () => writeFileSync(`${relay.ctl}.screen`, `${readFileSync(`${relay.ctl}.screen`, "utf8")}\r\n${["No, exit", "Yes, I trust this folder"].map((o, i) => `${i === at ? "\u276f" : " "} ${o}`).join("\r\n")}\r\n`);
+    const menu = () => {
+      const drawn = readFileSync(`${relay.ctl}.screen`, "utf8");
+      writeFileSync(`${relay.ctl}.screen`, drawn + pointTo(drawn, ["No, exit", "Yes, I trust this folder"][at]!));
+    };
     echoes.push(
       setInterval(() => {
         const keys = readFileSync(`${relay.ctl}.in`, "utf8");
@@ -4076,6 +4297,46 @@ describe("Terminal runs (computer use)", () => {
     await until(() => relay.line.sent.length === 1, 8000);
     expect(relay.line.sent[0]).toMatch(/T3 \(“Three”\)/);
     expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
+  });
+
+  it.each([
+    ["is stopped", 1, async (run: string): Promise<void> => void (await call("POST", `/api/runs/${run}/stop`, {}))],
+    ["is stopped by the manager", 1, async (run: string): Promise<void> => void running.runs.stop(run, { note: "Not now." })],
+    ["is closed from the app", 1, async (): Promise<void> => void (await call("POST", `/api/projects/${key}/agents/b/window/close`, {}))],
+    ["is stopped with everything", 0, async (): Promise<void> => void (await call("POST", `/api/projects/${key}/runs/stop`, {}))],
+  ] as const)("ends the record of a window that %s, and only that one", { timeout: 30000 }, async (_how, left, ends) => {
+    const opened = catchTerminal();
+    for (const [chat, task] of [["b", "T3"], ["a", "T1"]] as const) {
+      await setRunner(chat, { provider: "claude", access: "full", terminal: true });
+      expect((await call("POST", `/api/projects/${key}/tasks/${task}/run`, {})).status).toBe(201);
+      await fakeRelay(opened.at(-1)!.file);
+      await until(() => running.runs.terminals.of(key, chat)?.relay === true);
+      const session = running.runs.terminals.of(key, chat)!.sessionId;
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go", chat });
+    }
+    type State = { runs: { id: string; agent: string; state: string; endedAt?: string }[]; windows: { agent: string }[] };
+    const state = async (): Promise<State> => (await call("GET", `/api/projects/${key}/runners`)).json;
+    const record = async (chat: string) => (await state()).runs.find((r) => r.agent === chat)!;
+    expect([(await record("b")).state, (await record("a")).state]).toEqual(["terminal", "terminal"]);
+    expect(running.runs.activeTotal()).toBe(2);
+    const told: string[] = [];
+    running.runs.on("run", ({ run }: { run: { agent: string; state: string } }) => told.push(`${run.agent} ${run.state}`));
+    // The watch over the windows looks once a second: here it comes too late to see the window end.
+    const watch = running.runs as unknown as { windowTicking: boolean };
+    await until(() => !watch.windowTicking);
+    watch.windowTicking = true;
+    await ends((await record("b")).id);
+    await until(() => !running.runs.terminals.of(key, "b"));
+    if (left) await waitFor("T3", "blocked");
+    expect(await record("b")).toMatchObject({ state: "stopped", endedAt: expect.any(String) });
+    expect(told).toContain("b stopped");
+    // It holds no place, and the other window's record goes on when it is looked at again.
+    expect(running.runs.activeTotal()).toBe(left);
+    watch.windowTicking = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await record("a")).state).toBe(left ? "terminal" : "stopped");
+    expect((await state()).windows.map((w) => w.agent)).toEqual(left ? ["a"] : []);
+    if (left) expect((await record("a")).endedAt).toBeUndefined();
   });
 
   it.each([
@@ -4703,6 +4964,29 @@ describe("Terminal runs (computer use)", () => {
     expect(t3.reason).toMatch(/^kişinin KT2 testini/);
   });
 
+  it("goes on watching while the person has to approve something of their vault on the phone, and waits for no reply here", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    const last = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "aitrack-kasa wait 9f_LERFA4t9SEA8FWfJqxw", run_in_background: true, description: "Wait for the key" } });
+    // It says itself that it waits for the person: an answer here would not help it.
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "İsteği yolladım; telefondan onayını bekliyorum." })).detail).toBe("watching");
+    expect(await statusOf("T3")).toBe("in_progress");
+    expect(await last()).toMatch(/^Watching: vault approval on the phone \(until \d\d:\d\d\)\./);
+    const report = 'Bekliyor.\n```aitrack-report\n{"task":"T3","status":"progress","summary":"Watching: vault approval. Senin telefondan onayını bekliyorum."}\n```';
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report })).detail).toBe("report progress");
+    expect(await statusOf("T3")).toBe("in_progress");
+    // Another question of the same chat is still for the person to answer.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Bu arada hangi rengi kullanayım?" })).detail).toBe("waiting");
+  });
+
   it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
     process.env.FAKE_FORMAT = "claude";
@@ -5128,6 +5412,11 @@ describe("Terminal runs (computer use)", () => {
     expect(watchOf("Bash", { command: "make ci-local PR=42\necho done", description: "Wait for the PR 42 gate", run_in_background: true })?.what).toBe("Wait for the PR 42 gate");
     expect(watchOf("Bash", { command: "git status" })).toBeUndefined();
     expect(watchOf("Read", { file_path: "/x" })).toBeUndefined();
+    // What it asked of the vault is approved on the phone: the card says that, whatever the chat calls it.
+    expect(watchOf("Bash", { command: "aitrack-kasa wait 9f_LERFA4t9 --wait 300", description: "Wait", run_in_background: true })).toEqual({ what: "vault approval on the phone", minutes: 60 });
+    expect(watchOf("Monitor", { command: "'/usr/local/bin/aitrack-kasa' api --item 'Example API' https://api.example.com/v1/things" })?.what).toBe("vault approval on the phone");
+    expect(watchOf("Bash", { command: "cd aitrack-kasa && cargo test", description: "Test the service", run_in_background: true })?.what).toBe("Test the service");
+    expect(watchOf("Bash", { command: "aitrack-kasa api --item x https://api.example.com/v1/x" })).toBeUndefined();
     expect(normalizeHook({ hook_event_name: "PostToolUse", session_id: "s", tool_name: "Monitor", tool_input: { description: "gate", timeout_ms: 600_000 } })).toMatchObject({ event: "tool", toolName: "Monitor", watch: { what: "gate", minutes: 10 } });
     // Notifications that ask for nothing.
     const note = (body: Record<string, unknown>) => idleNotice(normalizeHook({ hook_event_name: "Notification", session_id: "s", ...body })!);
@@ -5206,14 +5495,14 @@ describe("Terminal runs (computer use)", () => {
       "",
       "43",
     ].join("\r\n");
-    const q = readQuestion(screenText(screen));
+    const q = readQuestion(screen);
     expect(q).toMatchObject({ kind: "permission", options: ["Yes", "No"], selected: 0 });
     expect(q!.command).toBe("python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF\nnpx prettier --write src && npx vitest run");
     expect(q!.text).toMatch(/^Do you want to proceed\? — python3 - <<'EOF'/);
   });
 
   it("reads Claude Code's questions from its screen", () => {
-    const q = (raw: string) => readQuestion(screenText(raw));
+    const q = (raw: string) => readQuestion(raw);
     expect(q(dialogs.trust!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0 });
     expect(q(dialogs.addDir!.replace("{{OTHER}}", "/Users/me/docs"))).toMatchObject({ kind: "addDir", folder: "/Users/me/docs", options: ["No, exit", "Yes, add it"] });
     // A long folder wraps onto the next line.
@@ -5222,7 +5511,7 @@ describe("Terminal runs (computer use)", () => {
     // Answered: its main screen came after the menu.
     expect(q(dialogs.trust!.replace("{{DIR}}", "/a") + dialogs.afterTrust!)).toBeNull();
     // The pointer moved: only the options are drawn again.
-    expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4A\r\n  No, exit\r\n \x1b[38;5;153m❯\x1b[4GYes, I trust this folder\r\n`)?.selected).toBe(1);
+    expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4B\r\x1b[4A   No, exit\r\r\n \x1b[38;5;153m❯ \x1b[4GYes, I trust this folder\x1b[m\x1b[2G`)?.selected).toBe(1);
     expect(menuKeys(0, 1)).toBe("\x1b[B");
     expect(menuKeys(2, 0)).toBe("\x1b[A\x1b[A");
     // Words stay as they are; at any other sign a message is led in, so that nothing is a command.
@@ -5252,7 +5541,7 @@ describe("Terminal runs (computer use)", () => {
   });
 
   it("reads the trust question of Claude Code 2.1.357, and the whole folder where its path wraps", () => {
-    const q = (raw: string) => readQuestion(screenText(raw));
+    const q = (raw: string) => readQuestion(raw);
     const at = "/private/tmp/example/people/someone/projects/recorded/h";
     expect(q(dialogs.trust357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", text: "Trust this folder?", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0, cursor: true });
     expect(q(dialogs.trustRepository357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this repository"] });
@@ -5267,6 +5556,94 @@ describe("Terminal runs (computer use)", () => {
     // No path, one cut short, or words that only look like the question: not answered for the person.
     for (const shown of ["this folder", "/Users/me/…/app", ""]) expect(q(dialogs.trust357!.replace("{{DIR}}", shown))?.folder).toBeUndefined();
     expect(q(dialogs.trust357!.replace("Trust this folder?", "Delete it? Trust this folder?").replace("{{DIR}}", "/a"))).toMatchObject({ kind: "other" });
+  });
+
+  const questions = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-questions.json"), "utf8")) as Record<string, { menu: string; keys: [string, string][] }>;
+  /** What is read after the menu was drawn, and after each key. */
+  const played = (name: string) => {
+    let screen = questions[name]!.menu;
+    return [readQuestion(screen), ...questions[name]!.keys.map(([, drew]) => readQuestion((screen += drew)))];
+  };
+
+  it("tells the options of a chat's question from what is written under them, wherever the cursor is", () => {
+    const explained = played("explained");
+    expect(explained[0]).toMatchObject({ kind: "other", text: "Which colour?", options: ["Blue", "Green", "Red"], explained: ["Pick blue", "Pick green", "Pick red"], selected: 0, cursor: true });
+    // The fourth line takes an answer of one's own: the cursor stops there, but it is nothing to pick.
+    expect(explained.map((q) => q!.stops!.at)).toEqual([0, 1, 2, 3, 3, 2]);
+    expect(played("field").map((q) => q!.options)).toEqual(Array(4).fill(["Blue", "Green"]));
+    const bare = played("bare");
+    expect(bare[0]).toMatchObject({ text: "Go on?", options: ["Yes", "No"], selected: 0 });
+    expect(bare[0]).not.toHaveProperty("explained");
+    // Moving the cursor asks nothing new, though the keys named below the menu change with it.
+    for (const name of ["explained", "wrapped", "bare", "permission", "field"]) expect(new Set(played(name).map((q) => q?.signature)).size, name).toBe(1);
+  });
+
+  it("reads a question, options and explanations of several lines whole", () => {
+    const [q, ...after] = played("wrapped");
+    expect(q!.text).toBe("How should the example page be put online, now that the form is finished and the tests pass on this computer?");
+    // An explanation that begins with a number is no option, and one that is called like an option neither.
+    expect(q!.options).toEqual(["At once, to all visitors, without waiting for the second review of the form", "Later", "Not at all"]);
+    expect(q!.explained![1]).toMatch(/^2\. A number at the start, .* narrow window$/);
+    expect(q!.explained![2]).toBe("Later");
+    expect(after.map((a) => a!.stops!.at)).toEqual([1, 2, 3, 3, 3, 2]);
+  });
+
+  it("follows a question where several options are ticked, and several questions up to their end", () => {
+    const ticked = played("ticked");
+    expect(ticked.map((q) => q!.options)).toEqual([["[ ] Header", "[ ] Footer", "Submit"], ...Array(4).fill(["[✔] Header", "[ ] Footer", "Submit"])]);
+    expect(ticked[0]!.stops).toEqual({ at: 0, options: [0, 1, 3] });
+    expect(ticked.at(-1)).toMatchObject({ selected: 2, stops: { at: 3 } });
+    expect(played("several").map((q) => [q!.text, q!.options, q!.selected])).toEqual([
+      ["Which colour?", ["Blue", "Green"], 0],
+      ["Which colour?", ["Blue", "Green"], 1],
+      ["Which size?", ["Small", "Large"], 0],
+      ["Which size?", ["Small", "Large"], 1],
+      ["Colour: Green · Size: Large", ["Submit answers", "Cancel"], 0],
+    ]);
+  });
+
+  it("reads each option of a permission prompt whole, also in a narrow window", () => {
+    const all = played("permission");
+    expect(all[0]).toMatchObject({ kind: "permission", options: ["Yes", "Yes, and don’t ask again for: curl *", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"] });
+    expect(all[0]!.command).toMatch(/^curl -s http/);
+    expect(all.map((q) => q!.selected)).toEqual([0, 1, 2, 3, 2]);
+  });
+
+  it("reads no question where the numbers of the options do not follow each other", () => {
+    const menu = (...lines: string[]) => readQuestion(["─".repeat(60), "  Ask · Colour", "", "  Which colour?", ...lines, "", "  enter to select · esc to cancel"].join("\r\n"));
+    expect(menu("  ❯ 1. Blue", "    2. Green")?.options).toEqual(["Blue", "Green"]);
+    expect(menu("  ❯ 1. Blue", "    3. Green")).toBeNull();
+    expect(menu("  ❯ 1. Blue", "    2. Green", "    2. Red")).toBeNull();
+    // A line that belongs to no option is none.
+    expect(menu("  ❯ 1. Blue", "  what is this", "    2. Green")?.options).toEqual(["Blue", "Green"]);
+  });
+
+  it.each([
+    ["explained", 1, "\x1b[B\r"],
+    ["explained", 2, "\x1b[B\x1b[B\r"],
+    ["wrapped", 1, "\x1b[B\r"],
+    ["wrapped", 2, "\x1b[B\x1b[B\r"],
+    ["ticked", 2, "\x1b[B\x1b[B\x1b[B\r"],
+    ["permission", 3, "\x1b[B\x1b[B\x1b[B\r"],
+  ])("puts only what can be picked on the card, and picks it in the window: %s, option %i", { timeout: 20000 }, async (name, option, keys) => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    await relay.show(questions[name]!.menu);
+    await waitFor("T3", "blocked", 8000);
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    const issue = t3.issues.findIndex((i: { title: string }) => i.title.startsWith(WINDOW_ASKS));
+    const q = readQuestion(questions[name]!.menu)!;
+    expect(t3.issues[issue].choices.map((c: { label: string }) => c.label)).toEqual(q.options);
+    if (name === "explained") expect(t3.issues[issue].detail).toContain("\nBlue: Pick blue\nGreen: Pick green");
+    const picked = call("POST", `/api/projects/${key}/agents/b/window/answer`, { task: "T3", issue, title: t3.issues[issue].title, option });
+    // Claude Code's own drawing, once the arrow keys are there.
+    await until(async () => (await relay.typed()).length > 0);
+    const drew = questions[name]!.keys.filter(([k]) => k === "down").slice(0, keys.split("\x1b").length - 1);
+    await relay.show(drew.map(([, d]) => d).join(""));
+    expect((await picked).status).toBe(201);
+    expect(await relay.typed()).toBe(keys);
   });
 
   it("says yes to the new trust question for the chat's own folder only", { timeout: 20000 }, async () => {
@@ -5312,7 +5689,7 @@ describe("Terminal runs (computer use)", () => {
     expect(await relay.typed()).toBe("\x1b[B");
     expect(await statusOf("T3")).not.toBe("blocked");
     // It goes on and takes the key it was given.
-    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G");
+    await relay.show("\x1b[4B\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G");
     await until(async () => (await relay.typed()).includes("\r"), 8000);
     expect(await relay.typed()).toBe("\x1b[B\r");
   });
@@ -5324,7 +5701,7 @@ describe("Terminal runs (computer use)", () => {
     const relay = await fakeRelay(opened[0]!.file, { deaf: true });
     await relay.show(dialogs.trust357!.replace("{{DIR}}", dir));
     await until(async () => (await relay.typed()).includes("\x1b[B"));
-    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G\r\x1b[1A ❯ \x1b[4GNo, exit\r\r\n   Yes, I trust this folder\x1b[2G");
+    await relay.show("\x1b[4B\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G\r\x1b[1A ❯ \x1b[4GNo, exit\r\r\n   Yes, I trust this folder\x1b[2G");
     await waitFor("T3", "blocked", 14_000);
     expect(await relay.typed()).toBe("\x1b[B\x1b[B");
   });
@@ -5419,7 +5796,7 @@ else:
 `;
   /** What never comes ends a test; a busy computer only takes longer. */
   const LONG = 30_000;
-  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}) {
+  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}, app = "Apple_Terminal") {
     const work = await mkdtemp(path.join(tmpdir(), "aitrack-own-"));
     const at = (name: string) => path.join(work, name);
     const quick = { "ANSWER_S = 10": `ANSWER_S = ${answerS}`, "STUCK_S = 10": "STUCK_S = 3", "LEFT_S = 30": "LEFT_S = 1", "[0, 1, 2, 4, 8, 15]": waits };
@@ -5439,7 +5816,7 @@ else:
     await chmod(at("cli.sh"), 0o755);
     await writeFile(at("windows"), "");
     await writeFile(at("r-1.json"), "{}");
-    const child = spawn(python!, [at("driver.py"), work, python!, at("relay.py"), at("r-1"), at("cli.sh")], { stdio: "ignore", env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TERM_PROGRAM: "Apple_Terminal" } });
+    const child = spawn(python!, [at("driver.py"), work, python!, at("relay.py"), at("r-1"), at("cli.sh")], { stdio: "ignore", env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TERM_PROGRAM: app } });
     sleepers.push(child);
     const over = new Promise((r) => child.on("close", r));
     await until(() => existsSync(at("tty")), LONG);
@@ -5554,12 +5931,145 @@ while True:
                 out = out[os.write(1, out):]
         open(work + "/wrote-%d" % (n // 15000), "w").close()
 `;
-  const drawing = () => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS });
+  const drawing = (title?: string) => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS, ...(title && { "r-1.title": title }) });
   const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `line ${String(from + i).padStart(6, "0")} of what the chat shows here`);
   const shownLines = (text: string) => text.match(/line \d{6} of what the chat shows here/g) ?? [];
 
+  /** Stands in for a CLI that writes the pieces of the file "say", each on its own; "ü" and a title may be cut anywhere. */
+  const SAYS = String.raw`import json, os, time, tty
+work = os.path.dirname(os.path.abspath(__file__))
+tty.setraw(0)
+n = 0
+while not os.path.exists(work + "/go"):
+    if os.path.exists(work + "/say"):
+        pieces = json.load(open(work + "/say"))
+        os.unlink(work + "/say")
+        for p in pieces:
+            os.write(1, bytes.fromhex(p))
+            time.sleep(0.15)
+        n += 1
+        open(work + "/said-%d" % n, "w").close()
+    time.sleep(0.02)
+`;
+  const saying = async (title?: string, app?: string) => {
+    const t = await inTerminal(`exec ${shq(python!)} "$(dirname "$0")/says.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "says.py": SAYS, ...(title !== undefined && { "r-1.title": title }) }, app);
+    let n = 0;
+    return {
+      ...t,
+      says: async (...pieces: (string | Buffer)[]) => {
+        n += 1;
+        const until1 = n;
+        await t.write("say", JSON.stringify(pieces.map((p) => Buffer.from(p as string).toString("hex"))));
+        await until(() => existsSync(t.at(`said-${until1}`)), LONG);
+      },
+    };
+  };
+  const called = (title: string) => `\x1b]0;${title}\x07`;
+
+  it.skipIf(!python)("puts project and task first in the window's title, and changes nothing else of what the chat shows", { timeout: 60000 }, async () => {
+    const t = await saying("Örnek · T3 Çığ gibi");
+    await until(() => t.read("seen") === `\x1b]7;\x07${called("Örnek · T3 Çığ gibi")}`, LONG);
+    const start = t.read("seen");
+    // Whole, cut in the middle of a letter, right after its first byte, before its end, and ended in the other way.
+    const cut = (text: string, ...at: number[]) => [0, ...at].map((from, i) => Buffer.from(text).subarray(from, at[i]));
+    const wait = called("✳ Three wishes");
+    const own = (sign: string) => called(`Örnek · T3 Çığ gibi${sign && ` · ${sign}`}`);
+    await t.says("a", wait, "b", ...cut(wait, 1), ...cut(wait, 5, 9), "c", ...cut("\x1b]2;◐ Working\x1b\\d", 14, 15), called("Claude Code"), called(""));
+    const drawn = `a${own("✳")}b${own("✳")}${own("✳")}c${own("◐")}d${own("")}${own("")}`;
+    await until(() => t.read("seen") === start + drawn, LONG);
+    // Links, colours, a letter cut in two and another sequence that begins alike go through as they are.
+    const others = ["\x1b]8;;https://example.com\x1b\\x\x1b]8;;\x07", ...cut("ğ\x1b[31mü", 1, 4, 8), ...cut("\x1b]11;?\x07", 3), "\x1b[2J"];
+    await t.says(...others);
+    const plain = Buffer.concat(others.map((o) => Buffer.from(o as string))).toString();
+    await until(() => t.read("seen") === start + drawn + plain, LONG);
+    // One that never ends is not waited for, and the last piece of the session is not lost.
+    const endless = `\x1b]0;${"x".repeat(5000)}`;
+    await t.says(endless, "\x07", "z\x1b]0;half");
+    await t.ends();
+    await t.over;
+    expect(t.read("seen")).toBe(`${start}${drawn}${plain}${endless}\x07z\x1b]0;half`);
+    // The record has what the chat's program wrote, to the byte.
+    expect(t.read("r-1.screen")).toBe(`a${wait}b${wait}${wait}c\x1b]2;◐ Working\x1b\\d${called("Claude Code")}${called("")}${plain}${endless}\x07z\x1b]0;half`);
+    await t.clean();
+  });
+
+  it.skipIf(!python)("takes the next task's title at once, but never inside a sequence or a letter", { timeout: 60000 }, async () => {
+    const t = await saying("Demo · T3 Three");
+    await t.says(called("✳ Three"));
+    for (const [n, [begun, rest]] of ([["\x1b[3", "1mred"], [Buffer.from("ğ").subarray(0, 1), Buffer.from("ğ").subarray(1)], ["\x1b]8;;https://exa", "mple.com\x07"], [Buffer.from("👍").subarray(0, 3), Buffer.from("👍").subarray(3)], ["\x1b", "[0m"]] as [string | Buffer, string | Buffer][]).entries()) {
+      await t.says(begun);
+      const before = t.read("seen").length;
+      await t.write("r-1.title", `Demo · N${n} Next`);
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(t.read("seen").length).toBe(before);
+      await t.says(rest);
+      await until(() => t.read("seen").endsWith(called(`Demo · N${n} Next · ✳`)), LONG);
+    }
+    expect(t.read("seen").replace(/\x1b\]0;[^\x07]*\x07/g, "")).toBe("\x1b]7;\x07\x1b[31mredğ\x1b]8;;https://example.com\x07👍\x1b[0m");
+    // Quiet for long: the title comes all the same.
+    await t.write("r-1.title", "Demo · T9 Quiet");
+    await until(() => t.read("seen").endsWith(called("Demo · T9 Quiet · ✳")), LONG);
+    await t.ends();
+    await t.over;
+    await t.clean();
+  });
+
+  it.skipIf(!python)("takes no key and no sequence from a title, and leaves titles alone without one or in another app", { timeout: 60000 }, async () => {
+    const theirs = called("✳ Three");
+    const t = await saying("De\x1b]0;x\x07mo\n\x1b[6n · T3\u009b5n\u202e rm -rf\r");
+    await until(() => t.read("seen") !== "", LONG);
+    await t.says(called("\x9d\x01 x"), theirs);
+    await until(() => t.read("seen").endsWith("✳\x07"), LONG);
+    const clean = "De]0;xmo[6n · T35n rm -rf";
+    expect(t.read("seen")).toBe(`\x1b]7;\x07${called(clean)}${called(clean)}${called(`${clean} · ✳`)}`);
+    await t.ends();
+    await t.over;
+    await t.clean();
+    for (const [title, app] of [[undefined, undefined], ["Demo · T3 Three", "iTerm.app"]] as const) {
+      const t = await saying(title, app);
+      await t.says("a", theirs, "\x1b]0;half");
+      await until(() => t.read("seen") === `a${theirs}\x1b]0;half`, LONG);
+      await t.ends();
+      await t.over;
+      await t.clean();
+    }
+  });
+
+  it("names a window in one plain line that begins with the project and the task", () => {
+    expect(windowTitle("Örnek proje", "ATS-88", "Çığ, ağaç ve 👍")).toBe("Örnek proje · ATS-88 Çığ, ağaç ve 👍");
+    expect(windowTitle("a\x1b]0;b\x07", "T\n1", "x\u202ey\u2028 $(id) `id` %s\r\u009b")).toBe("a ]0;b · T 1 x y $(id) `id` %s");
+    const long = windowTitle("p".repeat(200), "T1", "👍".repeat(200));
+    expect(long).toBe(`${"p".repeat(31)}… · T1 ${"👍".repeat(47)}…`);
+    expect(windowTitle("Demo", "T1", "")).toBe("Demo · T1");
+  });
+
+  it("gives a window the title of its task, and of the next one written into it", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    const title = () => readFileSync(`${relay.ctl}.title`, "utf8");
+    expect(title()).toBe("Demo · T3 Three");
+    expect(statSync(`${relay.ctl}.title`).mode & 0o777).toBe(0o600);
+    // The launcher, which also opens the window without Python, is as it was: nothing of a task's title is in it.
+    expect(opened[0]!.script).toContain("printf '\\033]0;%s\\007' 'AI Tracking System · b · task T3'");
+    expect(opened[0]!.script).not.toContain("Three");
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    const w = running.runs.terminals.of(key, "b")!;
+    expect((await running.runs.reply(key, "b", "Now this one.", "T1", { auto: true })).state).toBe("terminal");
+    expect(opened).toHaveLength(1);
+    expect(w.task).toBe("T1");
+    expect(title()).toBe(windowTitle("Demo", "T1", running.manager.context(key).board.byId.get("T1")!.task.title));
+    // It goes with the window.
+    await call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    await until(() => !existsSync(`${relay.ctl}.json`));
+    expect(existsSync(`${relay.ctl}.title`)).toBe(false);
+  });
+
   it.skipIf(!python)("goes on when the terminal takes nothing: messages, keys and closing work, and the screen is right again after", { timeout: 180_000 }, async () => {
-    const t = await drawing();
+    const t = await drawing("Demo · T3 Three");
     await until(() => t.read("r-1.relay") !== "" && existsSync(t.at("r-1.in")), LONG);
     await t.write("hold", "");
     await t.write("write", "");
@@ -5581,6 +6091,8 @@ while True:
     await until(() => /drawn 41\r\n[^]*drawn 40\r\n$/.test(t.read("seen")), LONG);
     expect(shownLines(t.read("seen")).length).toBeLessThan(15000);
     expect(shownLines(t.read("seen")).at(-1)).toBe(lines(15000, 15000)[0]);
+    // What was left out may have had its title: that is said again.
+    expect(t.read("seen")).toContain(`\x1b[0m${called("Demo · T3 Three")}`);
     await until(() => !existsSync(t.at("r-1.stuck")), LONG);
     // Told to end while it takes nothing: it ends all the same, as nothing takes "hold" away before that.
     await t.write("hold", "");

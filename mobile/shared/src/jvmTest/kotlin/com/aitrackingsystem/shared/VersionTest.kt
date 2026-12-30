@@ -16,14 +16,31 @@ class VersionTest {
         assertEquals(project, Regex("versionName = \"([^\"]+)\"").find(build)!!.groupValues[1])
         val (major, minor, patch) = project.substringBefore('-').split('.').map { it.toInt() }
         assertEquals(major * 10_000 + minor * 100 + patch, Regex("versionCode = (\\d+)").find(build)!!.groupValues[1].toInt(), "Android installs only a higher one over the one before")
+        assertEquals(setOf(project), Regex("MARKETING_VERSION = ([^;]+);").findAll(xcode()).map { it.groupValues[1] }.toSet())
+    }
+
+    private fun xcode() = File(mobile, "iosApp/iosApp.xcodeproj/project.pbxproj").readText()
+
+    /** The same for the iPhone: no hub without https in a release, and nobody's Apple team in the project. */
+    @Test
+    fun whatIsForTryingIsNotInAnIPhoneRelease() {
+        assertTrue("NSAppTransportSecurity" in File(mobile, "iosApp/Info-Debug.plist").readText())
+        assertTrue("NSAppTransportSecurity" !in File(mobile, "iosApp/Info.plist").readText())
+        val plists = Regex("\\sINFOPLIST_FILE = \"?([^;\"]+)\"?;(?:(?!name = )[\\s\\S])*name = (\\w+);").findAll(xcode()).associate { it.groupValues[2] to it.groupValues[1] }
+        assertEquals(mapOf("Debug" to "Info-Debug.plist", "Release" to "Info.plist"), plists)
+        val teams = Regex("DEVELOPMENT_TEAM = ([^;]*);").findAll(xcode()).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("\"\""), teams, "a team is for whoever builds it, and stays on their computer")
     }
 
     /** What only a debug build has stays there, and no key or password stands in the build (release.sh looks at the finished app too). */
     @Test
     fun whatIsForTryingIsNotInARelease() {
         val main = File(mobile, "androidApp/src/main/AndroidManifest.xml").readText()
-        assertEquals(listOf(".MainActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
-        assertEquals(1, Regex("android:exported=\"true\"").findAll(main).count(), "only the app's own screen can be started from outside")
+        assertEquals(listOf(".MainActivity", ".FillActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
+        val outside = Regex("<(activity|service|receiver|provider)\\s[^>]*android:exported=\"true\"[^>]*>").findAll(main).map { it.value }.toList()
+        assertEquals(Regex("android:exported=\"true\"").findAll(main).count(), outside.size)
+        assertEquals(listOf(".MainActivity", ".VaultFiller"), outside.map { Regex("android:name=\"([^\"]+)\"").find(it)!!.groupValues[1] }, "only the app's own screen can be started from outside")
+        assertTrue("android:permission=\"android.permission.BIND_AUTOFILL_SERVICE\"" in outside[1], "and the filling in by the system alone")
         for (word in listOf("debuggable", "profileable", "networkSecurityConfig", "testOnly")) assertTrue(word !in main, word)
         assertTrue("android:usesCleartextTraffic=\"false\"" in main)
         val screens = File(mobile, "androidApp/src/debug/kotlin").walk().filter { it.extension == "kt" }.map { it.nameWithoutExtension }.toList()
@@ -37,8 +54,9 @@ class VersionTest {
     /** The person types their own hub's address: whoever builds the app must not find somebody else's in it. */
     @Test
     fun noRealAddressStandsInTheApp() {
-        val general = Regex("([\\w.-]+\\.)?example(\\.com|\\.org|\\.net)?|localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|schemas\\.android\\.com")
-        val files = listOf("androidApp/src", "composeApp/src", "shared/src").flatMap { File(mobile, it).walk().filter { f -> f.extension in setOf("kt", "xml", "swift") && "Test" !in f.path } }
+        // "http://sn" is no address: LastPass writes it for a note.
+        val general = Regex("sn|([\\w.-]+\\.)?example(\\.com|\\.org|\\.net)?|localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|schemas\\.android\\.com")
+        val files = listOf("androidApp/src", "composeApp/src", "shared/src", "iosApp/iosApp").flatMap { File(mobile, it).walk().filter { f -> f.extension in setOf("kt", "xml", "swift") && "Test" !in f.path } }
         assertTrue(files.size > 40)
         for (f in files) {
             val text = f.readText()

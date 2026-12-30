@@ -270,16 +270,16 @@ function Ci({ info }: { info: ProjectInfo }) {
 
 function Results({ info }: { info: ProjectInfo }) {
   const { t, lang } = useI18n();
-  const { repo, problem, at, branches } = info.runs;
+  const { repo, problem, at, branches, chatsUser, why } = info.runs;
   // Without a repository or any workflow there is nothing to say about results.
-  if (!branches.length && !info.ci.workflows.length) return null;
+  if (!branches.length && !info.ci.workflows.length && !why) return null;
   const tone = { success: "sendable", failure: "failed", running: "in_progress", cancelled: "", skipped: "", other: "" } as const;
   return (
     <>
       <h4>{t("pi_results")}</h4>
       {problem && (
         <p className="small muted">
-          {t(`pi_runs_${problem}`, { repo: repo ?? "" })} {at && t("pi_runsOld", { time: formatTime(at, lang) })}
+          {why ? localError(why, t) : t(`pi_runs_${problem}`, { repo: repo ?? "" })} {chatsUser && !why && t("pi_runs_own")} {at && t("pi_runsOld", { time: formatTime(at, lang) })}
         </p>
       )}
       {branches.map((b) => (

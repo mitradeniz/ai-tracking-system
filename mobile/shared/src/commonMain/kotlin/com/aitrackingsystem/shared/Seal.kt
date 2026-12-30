@@ -59,12 +59,16 @@ private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
 internal fun isProjectId(s: String): Boolean = PROJECT.matches(s)
 
 private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
-private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth")
-private val KINDS = setOf("node", "app", "browser")
+private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth", "vault.release", "vault.fill", "vault.unlock", "vault.read", "vault.remove")
+private val KINDS = setOf("node", "app", "browser", "vault")
+
+internal fun isDeviceId(s: String?): Boolean = s != null && KID.matches(s)
 
 internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 internal fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+
+internal fun JsonObject.isTrue(name: String): Boolean = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
 
 /** Opens and closes with the phone's own keys. Nothing here throws on bad input: it gives null. */
 class Sealer(private val crypto: DeviceCrypto, val kid: String) {
@@ -79,7 +83,7 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
     }
 
     /** An envelope's shape, or a record's; nothing about its signature. */
-    private fun shaped(e: Envelope): Boolean =
+    internal fun shaped(e: Envelope): Boolean =
         e.v == 1 && e.alg == "ES256" && KID.matches(e.kid) && e.payload.isNotEmpty() && e.payload.length <= Protocol.MAX_PAYLOAD_CHARS && e.sig.length == 86 && listOf(e.payload, e.sig).all { t -> runCatching { Base64Url.decode(t) }.isSuccess }
 
     /** The payload, read without checking the signature: to put envelopes in order, never to act on one. */
@@ -96,9 +100,11 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
                 val strong = d["strong"]
                 val jwk = d["jwk"] as? JsonObject ?: return false
                 (strong == null || strong is JsonPrimitive && !strong.isString && strong.booleanOrNull != null) && d.text("name") != null && d.text("kind") in KINDS &&
+                    // A vault's service has no key that asks for a person, and changes no devices.
+                    !(d.text("kind") == "vault" && d.isTrue("strong")) &&
                     d.text("kid") == runCatching { deviceId(Jwk(jwk.text("kty")!!, jwk.text("crv")!!, jwk.text("x")!!, jwk.text("y")!!)) }.getOrNull()
             }
-            else -> true
+            else -> isVaultBody(p.text("typ"), body)
         }
     }
 
@@ -143,23 +149,39 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
 
     private fun boxInfo(context: String, purpose: String, from: String, to: String, epk: Jwk) = listOf(context, purpose, from, to, epk.x, epk.y).joinToString("\n")
 
-    private fun openBox(context: String, purpose: String, from: String, box: Box): ByteArray? = try {
-        val info = boxInfo(context, purpose, from, kid, box.epk)
+    /** "to" and "agree": whose box it is, and the ECDH with that key; the phone's own, or one of its vault keys (Vault.kt). */
+    internal fun openBox(context: String, purpose: String, from: String, box: Box, to: String = kid, agree: (ByteArray) -> ByteArray = crypto::agree): ByteArray? = try {
+        val info = boxInfo(context, purpose, from, to, box.epk)
         val nonce = Base64Url.decode(box.n)
-        if (nonce.size != 12) null else crypto.aesGcmOpen(Hkdf.key(crypto.agree(x963Of(box.epk)), info), nonce, info.encodeToByteArray(), Base64Url.decode(box.c))
+        if (nonce.size != 12) null else crypto.aesGcmOpen(Hkdf.key(agree(x963Of(box.epk)), info), nonce, info.encodeToByteArray(), Base64Url.decode(box.c))
     } catch (e: Exception) {
         null
     }
 
-    /** JSON closed for one device ("command"): whoever sends it signs around it. */
-    fun box(purpose: String, to: String, toEnc: Jwk, value: JsonElement): Box {
-        val eph = crypto.ephemeral(x963Of(toEnc))
-        val epk = jwkOf(eph.publicX963)
-        val info = boxInfo("aitrack-box-v1", purpose, kid, to, epk)
-        val nonce = crypto.random(12)
-        val cipher = crypto.aesGcmSeal(Hkdf.key(eph.shared, info), nonce, info.encodeToByteArray(), value.toString().encodeToByteArray())
-        return Box(epk, Base64Url.encode(nonce), Base64Url.encode(cipher))
+    /** Content closed with AES-256-GCM under a header that says what it is. */
+    internal fun openClosed(key: ByteArray, n: String, header: String, c: String): ByteArray? = try {
+        crypto.aesGcmOpen(key, Base64Url.decode(n), header.encodeToByteArray(), Base64Url.decode(c))
+    } catch (e: Exception) {
+        null
     }
+
+    /** The other way: with a nonce of its own, which goes along with it. */
+    internal fun close(key: ByteArray, header: (n: String) -> String, plain: ByteArray): ClosedFile {
+        val nonce = crypto.random(12)
+        val n = Base64Url.encode(nonce)
+        return ClosedFile(n, Base64Url.encode(crypto.aesGcmSeal(key, nonce, header(n).encodeToByteArray(), plain)))
+    }
+
+    /** Bytes closed for one key: "to" is whose it is, "from" who vouches for it by a signature around it. */
+    internal fun closeBox(context: String, purpose: String, from: String, to: String, toKey: Jwk, plain: ByteArray): Box {
+        val eph = crypto.ephemeral(x963Of(toKey))
+        val epk = jwkOf(eph.publicX963)
+        val info = boxInfo(context, purpose, from, to, epk)
+        return close(Hkdf.key(eph.shared, info), { info }, plain).let { Box(epk, it.n, it.c) }
+    }
+
+    /** JSON closed for one device ("command"): whoever sends it signs around it. */
+    fun box(purpose: String, to: String, toEnc: Jwk, value: JsonElement): Box = closeBox("aitrack-box-v1", purpose, kid, to, toEnc, value.toString().encodeToByteArray())
 
     fun unbox(purpose: String, from: String, box: Box): JsonElement? =
         openBox("aitrack-box-v1", purpose, from, box)?.let { runCatching { json.parseToJsonElement(it.decodeToString()) }.getOrNull() }
@@ -216,10 +238,10 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         null
     }
 
-    /** The body of a command envelope: closed for the computer it is for. */
-    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: JsonObject): JsonObject {
+    /** The body of a command envelope: closed for the computer it is for. "about": what "project" is the id of; with the vault's service "vault". */
+    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: JsonObject, about: String = "project"): JsonObject {
         val command = buildJsonObject {
-            put("project", project)
+            put(about, project)
             put("action", action)
             if (args.isNotEmpty()) put("args", args)
         }

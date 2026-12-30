@@ -174,6 +174,87 @@ enum class Say {
     /** The computer has not answered: a new date says that it was collected all the same. */
     InfoNoAnswer,
 
+    /** The vault: the phone keeps its keys in software, so there is none on it. */
+    VaultSoftKey,
+
+    /** It is locked, or was locked meanwhile. */
+    VaultLocked,
+
+    /** There is no key that asks for the person on this phone that a computer has let in: it signs for the vault. */
+    VaultNoSigner,
+
+    /** The key that signs was in this vault before, with other keys beside it: it needs to be made anew first. */
+    VaultSignerUsed,
+
+    /** The item was changed meanwhile, or who is in the vault: nothing was done, and it is there to be looked at. */
+    VaultChanged,
+
+    /** Something of the vault did not open or did not fit, though it should have. */
+    VaultBroken,
+
+    /** The phone could not write it down. */
+    VaultNotKept,
+    VaultWordsGone,
+    VaultThere,
+    VaultUnsure,
+
+    /** More than an item holds. */
+    VaultTooLong,
+
+    /** More items than a vault holds. */
+    VaultNoRoom,
+
+    /** What was opened is no recovery kit; or the words do not open it. */
+    VaultNoKit, VaultWrongWords,
+
+    /** The kit is not that of this vault any more, or of another vault. */
+    VaultOldKit,
+
+    /** The hub's history is older than the kit: something is missing in it. */
+    VaultOldHistory,
+
+    /** The phone has not enough free memory to open the kit. */
+    VaultNoMemory,
+
+    /** Nobody with this code wants into the vault now. */
+    VaultNoJoin,
+
+    /** The service was taken out of this vault before: with the same keys it does not come back. */
+    VaultServiceOut,
+
+    /** No phone with this code wants into the vault now; or it is in, or was in with the same keys, which never come back; or five are in. */
+    VaultNoPhone, VaultPhoneIn, VaultPhonesFull,
+
+    /** That phone is in, with just these keys: only the code of the vault is still to be typed on it. */
+    VaultPhoneThere,
+
+    /** What another Android phone brought to show where its keys are does not hold; or this one has nothing of the kind to show. */
+    VaultProofBad, VaultNoProof,
+
+    /** On the new phone: no other one has let it in yet; or the code that was typed is not that of the vault it was let into. */
+    VaultNotLetIn, VaultOtherVault,
+
+    /** While this phone waited to be let in, another one did that: only the vault's code is missing. */
+    VaultIsIn,
+
+    /** Two lists of who is in cannot be joined by this phone. */
+    VaultNotJoined,
+
+    /** What chats may ask for with an item cannot be so. */
+    VaultRules,
+
+    /** Another item that is open to chats has this title. */
+    VaultSameTitle,
+
+    /** A request that was answered elsewhere, ran out, or does not fit any more. */
+    VaultAskGone,
+
+    /** The item's account or password is no single line, or longer than a form takes. */
+    VaultNotForForm,
+
+    /** The service on the Mac did not take the answer; or nothing was heard of it. */
+    VaultAskRefused, VaultServiceSilent,
+
     /** The computer did it. */
     Done,
 

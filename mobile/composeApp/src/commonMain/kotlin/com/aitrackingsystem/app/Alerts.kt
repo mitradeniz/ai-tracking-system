@@ -22,10 +22,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Quiet
-import org.jetbrains.compose.resources.stringResource
 
-/** What a notification opens: a task, or on the project's page a request that a chat prepared (its id). It decides nothing. */
-data class Opening(val project: String, val task: String? = null, val request: String? = null)
+/** What a notification opens: a task, on the project's page a request that a chat prepared (its id), or the vault. It decides nothing. */
+data class Opening(val project: String, val task: String? = null, val request: String? = null) {
+    companion object {
+        val Vault = Opening("")
+    }
+}
 
 /** What the phone's system has to say about telling the person while the app is closed. Whether they want it is in Settings. */
 @Stable

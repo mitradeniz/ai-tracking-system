@@ -83,6 +83,8 @@ import {
   type Answered,
   type AwayWait,
   type ChatsDoc,
+  type Kept,
+  type Marks,
   type TakeArgs,
   type TaskCommand,
   type TaskCommandArgs,
@@ -96,6 +98,8 @@ import { Computers, type Told } from "./computers.ts";
 import { ContentKeys, HubReader, planKey } from "./content.ts";
 import { HttpError } from "../manager.ts";
 import { DEFAULT_HERE, readHere, type Here } from "./here.ts";
+import { cleanKept } from "./kept.ts";
+import { cleanMarks } from "./marks.ts";
 import { Offers, takenUntil, wait as soon, type Shop } from "./offers.ts";
 import type { Elsewhere } from "./open-project.ts";
 import { Others } from "./others.ts";
@@ -245,6 +249,10 @@ export interface NodeActions {
   refresh?(key: string): Promise<string>;
   /** What the chats here ask, for the person's other computers (asks.ts). Left out: they are not told. */
   chats?(key: string, allow: readonly CommandAction[]): ChatsDoc | null;
+  /** Takes what another computer says was said about the tasks (marks.ts). Left out: only this computer's own counts here. */
+  marks?(key: string, marks: Marks): Promise<unknown>;
+  /** Takes what another computer says the project's manager keeps (kept.ts), in the same way. */
+  kept?(key: string, kept: Kept): Promise<unknown>;
   /** Puts what other computers did into the project's log, beside what happened here. Left out: it is not asked for. */
   others?(key: string, events: TrackEvent[]): Promise<unknown>;
   /** The projects' plan files, which the computers share. Left out: they are not shared. */
@@ -1195,8 +1203,9 @@ export class EventPusher {
   /**
    * Sends what is new in one project's events file; returns how many the hub took. "readers": the other computers
    * trusted here, and the id of the content key they were given. "made": when the project was made on the hub.
+   * "first": what has to be there before these events, which were read by then.
    */
-  async push(key: string, hubId: string, readers?: { of: string[]; key: string }, made?: number): Promise<number> {
+  async push(key: string, hubId: string, readers?: { of: string[]; key: string }, made?: number, first?: () => Promise<void>): Promise<number> {
     const file = path.join(this.eventsDir, `${key}.jsonl`);
     if (!existsSync(file)) return 0;
     const state = await readJson<PushState>(this.files.state, {});
@@ -1241,6 +1250,7 @@ export class EventPusher {
       let { prev } = sent;
       const flush = async () => {
         if (!batch.length) return;
+        await first?.();
         const r = await this.client.call<{ accepted: number }>("POST", `v1/projects/${hubId}/events`, { events: batch });
         taken += r.accepted ?? 0;
         batch.length = 0;
@@ -1325,6 +1335,8 @@ const OTHERS = "events of other computers";
 const NEW_PLAN = "the plan of other computers";
 const ASKS = "what the chats on other computers ask";
 const WAITING = "what chats prepared";
+const EVENTS_OUT = "events";
+const CHATS_OUT = "chats";
 /** An answer to a chat on another computer: how long that one has to say that it is there, how long it may take the answer, and how long the person waits. */
 const PONG_MS = 8_000;
 const ANSWER_MS = 60_000;
@@ -1379,6 +1391,12 @@ const EMPTY_MANAGER = { v: 1, enabled: false, running: false, log: [], left: [] 
 export class CloudNode {
   private stopped = false;
   private abort: AbortController | null = null;
+  /** The others' documents about their chats (project and computer) that were read since the connection began and that the hub did not name as changed since. They are not read again only because all are looked at: a hub counts what is asked of it. */
+  private readonly heard = new Set<string>();
+  /** The revision of each plan before which its writer's document was read. */
+  private readonly heardPlan = new Map<string, number>();
+  /** The writing of this computer's document about its chats, by project: one at a time. */
+  private readonly saying = new Map<string, Promise<void>>();
   /** Ends the wait before the next connection. */
   private goOn: () => void = () => undefined;
   /** The computer woke up, and it was not tried again since. */
@@ -1559,15 +1577,28 @@ export class CloudNode {
     this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p), undefined, (p) => this.roleIn(p) === "backup").load();
     this.watchLead();
-    const take = this.actions.others?.bind(this.actions);
+    const take = this.actions.others && (async (at: string, events: TrackEvent[]): Promise<unknown> => {
+      // What only tells how a chat gets on lets nothing begin.
+      if (events.some((e) => e.type !== "progress" && e.type !== "note")) for (const p of this.projects().own) if (p.key === at) await this.heardFirst(p.hubId, new Set(events.map((e) => e.origin)));
+      return this.actions.others!(at, events);
+    });
     const reader = (this.reader = new HubReader(this.client, key, this.trust, this.keys));
     if (take) this.asks = new Asks(reader, () => this.others?.computers() ?? []);
     if (take) this.others = await new Others(this.files.others, `${config.hub} ${config.hubId}`, reader, this.trust, take, this.log).load();
     this.plans?.connect({
       me: key.kid,
-      read: (p, rev) => reader.plan(p, rev),
+      read: async (p, rev) => {
+        const r = await reader.plan(p, rev);
+        // A task may be new in it that is put off until a time.
+        if (r && rev === undefined && r.by !== key.kid && this.heardPlan.get(p) !== r.rev) {
+          await this.heardFirst(p, new Set([r.by]));
+          this.heardPlan.set(p, r.rev);
+        }
+        return r;
+      },
       seal: async (p, seq, body) => sealContent(key.sign, key.kid, await this.contentKey(p, true), p, "doc:plan", { at: Date.now(), seq, body }),
       put: async (p, base, body) => {
+        await this.saidFirst(p);
         try {
           return (await this.client.call<{ rev: number }>("PUT", `v1/projects/${p}/docs/plan`, { base, body })).rev;
         } catch (e) {
@@ -1888,7 +1919,7 @@ export class CloudNode {
     // It manages from now on: first it reads what the others did up to this moment. A task that another computer began at
     // the word of the one before is among that (takeTask).
     if ((this.connected ? this.lead.leads(hubId) : this.lead.holds(hubId)) && this.others?.computers().length) {
-      this.caught.delete(hubId);
+      this.readAnew(hubId);
       if (this.connected) void this.takeAll();
       // The hub is there again, before the time for the next connection: it is read with that.
       else this.goOn();
@@ -2003,6 +2034,7 @@ export class CloudNode {
     await this.answersAgain();
     // The board gives the key too, but another computer may be the one that publishes it.
     for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId)); // The plan's goes with the plan.
+    this.heard.clear();
     await this.takeAll();
     await this.takeAsks(asks.map((p) => p.hubId));
     await this.pushAll();
@@ -2124,6 +2156,7 @@ export class CloudNode {
             await this.attempt(`${hubId}/${OTHERS}`, async () => {
               await this.tell(hubId);
               await others.take(key, hubId);
+              if (first) await this.heardFirst(hubId);
               read = true;
             });
           }
@@ -2152,6 +2185,12 @@ export class CloudNode {
 
   private lacking(): string {
     return JSON.stringify(this.projects().own.map((p) => this.others?.missing(p.hubId)));
+  }
+
+  /** All that the others did and said in a project is read again: the hub may not have told of the newest yet. */
+  private readAnew(hubId: string): void {
+    this.caught.delete(hubId);
+    for (const which of this.heard) if (which.startsWith(`${hubId} `)) this.heard.delete(which);
   }
 
   /** The other computers trusted here. When they are not the same as before, all projects are looked at again. */
@@ -2191,7 +2230,13 @@ export class CloudNode {
 
   /** Reads what the chats on the other computers ask in these projects, or on one of them. Done when all of it was read. */
   private takeAsks(projects: string[], computer?: string): Promise<void> {
-    for (const p of projects) for (const kid of this.others?.computers() ?? []) if (computer === undefined || computer === kid) this.unread.add(`${p} ${kid}`);
+    for (const p of projects) {
+      for (const kid of this.others?.computers() ?? []) {
+        const which = `${p} ${kid}`;
+        if (computer === kid) this.heard.delete(which);
+        if (computer === undefined || computer === kid) this.unread.add(which);
+      }
+    }
     return (this.reading ??= this.takeEachAsk());
   }
 
@@ -2201,12 +2246,15 @@ export class CloudNode {
       let some = false;
       for (const which of this.unread) {
         this.unread.delete(which);
+        if (this.heard.has(which)) continue;
         const [hubId, kid] = which.split(" ") as [string, string];
         // With each connection all is read.
         if (!this.connected || this.stopped || !this.projects().own.some((p) => p.hubId === hubId) || (await this.goesOut(hubId)) !== true) continue;
         await this.attempt(`${hubId}/${ASKS}`, async () => {
           await this.tell(hubId);
-          some = (await this.asks!.take(hubId, kid)) || some;
+          some = (await this.takeChats(hubId, kid)) || some;
+          // Not when it was named again meanwhile.
+          if (!this.unread.has(which)) this.heard.add(which);
         });
       }
       // On the screen here; with that the board goes out too, for the phone, when this computer manages the project.
@@ -2215,6 +2263,42 @@ export class CloudNode {
       // In the same moment as the last look at "unread".
       this.reading = null;
     }
+  }
+
+  /** Reads one computer's document: what its chats ask and watch, and what was said about the tasks and what the manager keeps, which count here from now on. */
+  private async takeChats(hubId: string, kid: string): Promise<boolean> {
+    const some = await this.asks!.take(hubId, kid);
+    const { marks, kept } = this.asks!.of(hubId).get(kid) ?? {};
+    for (const p of this.projects().own) {
+      if (p.hubId !== hubId) continue;
+      if (marks) await this.actions.marks?.(p.key, cleanMarks(marks));
+      if (kept) await this.actions.kept?.(p.key, cleanKept(kept));
+    }
+    return some;
+  }
+
+  /**
+   * What was said about the tasks, before something is taken in that may let one begin here. Whoever wrote that ("by")
+   * told the hub of this first, with all it had heard itself, so what is read now has it. Without "by": of all of them.
+   */
+  private async heardFirst(hubId: string, by?: ReadonlySet<string | undefined>): Promise<void> {
+    let some = false;
+    for (const kid of (this.asks && this.others?.computers()) ?? []) {
+      const which = `${hubId} ${kid}`;
+      // What somebody wrote may be here before the hub's word that their document changed.
+      if (by ? !by.has(kid) : this.heard.has(which)) continue;
+      // Named while it is read: it stays to be read again.
+      this.unread.delete(which);
+      this.heard.delete(which);
+      try {
+        some = (await this.takeChats(hubId, kid)) || some;
+      } catch (e) {
+        this.unread.add(which);
+        throw e;
+      }
+      if (!this.unread.has(which)) this.heard.add(which);
+    }
+    if (some && !this.stopped) this.onComputers();
   }
 
   /** What the chats on the other computers ask in a project. */
@@ -2462,7 +2546,10 @@ export class CloudNode {
   private async hubHas(hubId: string): Promise<boolean> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<false>((done) => (timer = setTimeout(() => done(false), TOLD_MS)));
-    const sent = this.pushAll().then(async () => this.connected && !this.held.has(`${hubId}/events`) && (await this.goesOut(hubId)) === true);
+    const sent = this.pushAll().then(async () => {
+      if (!this.connected || this.held.has(`${hubId}/${EVENTS_OUT}`) || (await this.goesOut(hubId)) !== true) return false;
+      return this.saidFirst(hubId).then(() => true, () => false);
+    });
     return Promise.race([sent, late]).finally(() => clearTimeout(timer));
   }
 
@@ -2527,7 +2614,7 @@ export class CloudNode {
       trusted: (kid) => this.trust.get(kid),
       anew: async (p, file, from) => {
         // It does not manage it by what it knew then.
-        this.caught.delete(p);
+        this.readAnew(p);
         await this.plans?.anew(p, projectKey(file), from);
       },
       over: (p) => this.outgoing.over(p),
@@ -2556,10 +2643,12 @@ export class CloudNode {
         for (const p of this.projects().own) {
           if ((await this.goesOut(p.hubId)) !== true) continue;
           const of = this.others?.computers() ?? [];
-          await this.attempt(`${p.hubId}/events`, async () => {
+          // What was said about the tasks first: another computer would begin one that was put off, or let go for that.
+          if (of.length) await this.attempt(`${p.hubId}/${CHATS_OUT}`, () => this.sayChats(p.key, p.hubId));
+          await this.attempt(`${p.hubId}/${EVENTS_OUT}`, async () => {
             await this.tell(p.hubId);
             // Another computer gets the key with the first look, not with the next event: it knows by then what it lacks.
-            await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined, this.made.get(p.hubId));
+            await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined, this.made.get(p.hubId), () => this.saidFirst(p.hubId));
           });
           // The plan only when there is another computer that has it too.
           if (!of.length || !this.plans) continue;
@@ -2591,13 +2680,7 @@ export class CloudNode {
           const out = await this.goesOut(p.hubId);
           if (out === undefined) continue;
           // Each computer says what its own chats ask, when there is another one to read it.
-          if (this.actions.chats && this.others?.computers().length) {
-            await this.attempt(`${p.hubId}/chats`, async () => {
-              await this.tell(p.hubId);
-              const doc = out ? this.actions.chats!(p.key, await this.allowed(p.hubId)) : EMPTY_CHATS;
-              if (doc) await this.publish(p.hubId, chatsName(this.client.key.kid), filled(doc), !out, true);
-            });
-          }
+          if (this.others?.computers().length) await this.attempt(`${p.hubId}/${CHATS_OUT}`, () => this.sayChats(p.key, p.hubId));
           if (!this.leadState(p.hubId).here) continue;
           await this.attempt(`${p.hubId}/board`, async () => {
             await this.tell(p.hubId);
@@ -2619,6 +2702,39 @@ export class CloudNode {
     } finally {
       this.publishing = false;
     }
+  }
+
+  /**
+   * What the chats here ask and watch, and what was said about the tasks, for the person's other computers. One after the
+   * other, each made when its turn comes: an older one never takes the place of a newer one.
+   */
+  private sayChats(key: string, hubId: string): Promise<void> {
+    const next = (this.saying.get(hubId) ?? Promise.resolve()).then(async () => {
+      const out = await this.goesOut(hubId);
+      if (!this.actions.chats || out === undefined || this.stopped) return;
+      await this.tell(hubId);
+      const doc = out ? this.actions.chats(key, await this.allowed(hubId)) : EMPTY_CHATS;
+      if (doc) await this.publish(hubId, chatsName(this.client.key.kid), filled(doc), !out, true);
+    });
+    this.saying.set(hubId, next.catch(() => undefined));
+    return next;
+  }
+
+  /** The same before something goes out that may let a task begin on another computer. What the hub will never take does not hold that up. */
+  private async saidFirst(hubId: string): Promise<void> {
+    if (!this.others?.computers().length) return;
+    for (const p of this.projects().own) {
+      if (p.hubId !== hubId) continue;
+      await this.sayChats(p.key, hubId).catch((e: unknown) => {
+        if (mayPass(e)) throw e;
+      });
+    }
+  }
+
+  /** Something was said about a task here: the others hear of it at once, not with the next change of the chats. */
+  saidHere(key: string): void {
+    const p = this.connected && !this.stopped && this.others?.computers().length ? this.projects().own.find((x) => x.key === key) : undefined;
+    if (p) void this.attempt(`${p.hubId}/${CHATS_OUT}`, () => this.sayChats(key, p.hubId));
   }
 
   /** The projects where the hub has requests of this computer: written down, as one may leave this app before they are taken back. */
@@ -2752,6 +2868,7 @@ export class CloudNode {
         this.retryIn = RETRY_MS;
         await this.answersAgain();
         for (const jti of this.asking.keys()) void this.answered(jti);
+        this.heard.clear();
         await this.takeAll();
         await this.leadTick();
         void this.fleet?.connected();
@@ -2930,7 +3047,10 @@ export class CloudNode {
     await this.takeAll();
     if (this.computers) await this.pushAll();
     // What one asks that was taken out is not shown any more.
-    if (this.asks?.forget()) this.onComputers();
+    if (this.asks?.forget()) {
+      this.heard.clear();
+      this.onComputers();
+    }
     // Who is new hears how this computer is doing, and who is out does not any more.
     void this.fleet?.tick();
     await this.takeAsks(this.projects().own.map((p) => p.hubId));

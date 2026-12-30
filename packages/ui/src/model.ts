@@ -1,5 +1,5 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, withWatch, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -23,8 +23,11 @@ export function buildModel(detail: ProjectDetail, runners: RunnerState | null = 
     ...Object.entries(runners?.away ?? {}).filter(([, w]) => isAsked(w)).map(([id]) => id),
   ]);
   const project = detail.project;
+  // What a chat on another computer watches is not in its events: it is shown like one that watches here.
+  const watches = runners?.watches ?? {};
+  if (Object.keys(watches).length) detail = { ...detail, board: { ...detail.board, tasks: detail.board.tasks.map((t) => withWatch(t, watches[t.id], now)) } };
   if (held.size) {
-    const board = detail.board;
+    const board = detail.board!;
     detail = {
       ...detail,
       project,
@@ -445,6 +448,48 @@ function schemaList(text: string, t: T): string {
   }
 }
 
+/** Why a step of the manager was refused, as the server says it, in the UI language. What is not known here stays as it is. */
+const REFUSALS: Record<string, Key> = {
+  "Not a task waiting for a decision.": "mgr_no_notWaiting",
+  "Finished: only its open problems can be closed.": "mgr_no_finished",
+  "No such open problem.": "mgr_no_problem",
+  "Only one action per task.": "mgr_no_one",
+  "It has open problems; left for the person.": "mgr_no_problems",
+  "A finished task in review is only approved, or left for the person.": "mgr_no_review",
+  "Unknown action.": "mgr_no_unknown",
+  "No task given.": "mgr_no_task",
+  "Unknown task.": "mgr_no_task",
+};
+export function refusedReason(detail: string, t: T): string {
+  const known = REFUSALS[detail];
+  if (known) return t(known);
+  const talks = /^The person talks with (.+) about (\S+) themselves;/.exec(detail);
+  if (talks) return t("mgr_no_yours", { chat: talks[1]!, task: talks[2]! });
+  const held = /^(\S+) waits until (.+?) \(/.exec(detail);
+  if (held) return t("mgr_no_held", { task: held[1]!, when: held[2]! });
+  if (/ needs full authority; left for the person\.$/.test(detail)) return t("mgr_no_authority");
+  return detail;
+}
+
+/** Steps of the same kind refused for the same reason, together: how many, and on which tasks. */
+export function sameRefusals(steps: Array<{ type: string; task?: string; detail: string }>): Array<{ type: string; detail: string; n: number; tasks: string[] }> {
+  const groups = new Map<string, { type: string; detail: string; n: number; tasks: string[] }>();
+  for (const { type, task, detail } of steps) {
+    const id = `${type}\u0000${detail}`;
+    const g = groups.get(id) ?? { type, detail, n: 0, tasks: [] };
+    groups.set(id, g);
+    g.n += 1;
+    if (task && !g.tasks.includes(task)) g.tasks.push(task);
+  }
+  return [...groups.values()];
+}
+
+/** What putting the Terminal windows in order did, in a sentence. */
+export function tidied({ arranged, kept }: { arranged: number; kept: number }, t: T): string {
+  if (!arranged) return t(kept ? "tidy_noneKept" : "tidy_none");
+  return kept ? t("tidy_doneKept", { n: arranged, kept }) : t("tidy_done", { n: arranged });
+}
+
 /** Errors the tracker explains in English, shown in the UI language. */
 /** DeepSeek's one-shot mode reads its key from the environment or ~/.dsh/.env only, not from its web app. */
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
@@ -455,6 +500,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("macOS asks on this computer's screen whether the app may control")) return t("err_automationAsks");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
+  if (message.startsWith("Terminal did not answer in time")) return t("err_tidyLate");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
   if (message.startsWith("Its Terminal window no longer asks this") || message === "This chat's Terminal window asks nothing now.") return t("err_windowAnswered");
@@ -512,6 +558,7 @@ export function localError(message: string, t: T): string {
   if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
   if (message.startsWith("This computer's settings for the hub are damaged")) return t("cloud_configBroken");
   if (message.startsWith("The list of trusted devices could not be changed")) return t("err_cloudTrustList");
+  if (message.startsWith("That is a vault's service")) return t("err_cloudVaultActive");
   if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
   if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
   if (message.startsWith("That device says it is a computer")) return t("err_cloudComputer");
@@ -532,6 +579,23 @@ export function localError(message: string, t: T): string {
   if (m) return t("err_codeFolderMissing", { path: m[1]! });
   m = /^This chat's working folder was not found: (.+)\. Choose another one/.exec(message);
   if (m) return t("err_workdirMissing", { path: m[1]! });
+  // The chats' own macOS user, and the manager's (docs/chats-user.md).
+  m = /^The (chats'|manager's) own macOS user (is not set up|does not answer|is not one of its own)/.exec(message);
+  if (m) {
+    const missing = m[2] === "is not set up";
+    return t(m[1] === "chats'" ? (missing ? "err_ownNotSetUp" : "err_ownNoAnswer") : missing ? "err_mgrNotSetUp" : "err_mgrNoAnswer");
+  }
+  m = /^The chats' own macOS user cannot (?:open|write in) (.+)\. Choose a folder/.exec(message);
+  if (m) return t("err_ownFolder", { path: m[1]! });
+  m = /^The manager's own macOS user cannot open (.+)\. Choose a folder/.exec(message);
+  if (m) return t("err_mgrFolder", { path: m[1]! });
+  m = /^The repository in (.+) belongs to you, not to the chats' own macOS user/.exec(message);
+  if (m) return t("err_ownRepository", { path: m[1]! });
+  m = /^(.+) was not found for the (chats'|manager's) own macOS user/.exec(message);
+  if (m) return t(m[2] === "chats'" ? "err_ownProgram" : "err_mgrProgram", { name: m[1]! });
+  m = /^DeepSeek Harness cannot run as the (chats'|manager's) own/.exec(message);
+  if (m) return t(m[1] === "chats'" ? "err_ownDeepseek" : "err_mgrDeepseek");
+  if (message.startsWith("A chat of this project works, or its Terminal window is open")) return t("err_ownBusy");
   m = /^(.+) was not found \(([^)]+)\)\. Install it/.exec(message);
   if (m) {
     const how = INSTALL[m[2]!];
@@ -573,6 +637,15 @@ export function seenNote(d: Pick<CloudDevice, "state" | "online" | "seenAt">, t:
   if (d.online && !old) return { on: true, text: t("cloud_seen_on") };
   const at = d.online ? Date.parse(old!) : d.seenAt;
   return { on: false, text: t("cloud_seen_at", { time: at === undefined ? t("cloud_seen_unknown") : agoText(at, t, lang, now) }) };
+}
+
+/** How the vault's service on a Mac is doing, as far as the hub tells this computer. "old": the hub's list is from before. */
+export function vaultState(devices: CloudDevice[], now: number, old = false): "none" | "pending" | "on" | "off" | "unknown" {
+  const all = devices.filter((d) => d.kind === "vault" && !isOut(d, now) && !ranOut(d, now) && d.state !== "revoked");
+  const active = all.filter((d) => d.state === "active");
+  if (active.length === 0) return all.length > 0 ? "pending" : "none";
+  if (old || active.every((d) => d.online === undefined)) return "unknown";
+  return active.some((d) => d.online) ? "on" : "off";
 }
 
 /** A device that is out for good here: it has no card of its own any more, only its lines in the activity. */
@@ -1029,6 +1102,36 @@ export function viewOf(model: Model) {
 
 /** Problems of a task: what the chat reported, plus failures and blocks the tracker knows about. */
 export const problemsOf = (model: Model, s: TaskSnapshot, t: T): Problem[] => problemsOfTask(viewOf(model), s).map((p) => problemCard(model, s, p, t));
+
+/**
+ * Problems that stand in a task's way, for whatever marks it red or counts it as a problem. A finished task has none:
+ * what its chat left open is a note then (`leftOpen`), and is read and closed in its details as before.
+ */
+export const problemsNow = (model: Model, s: TaskSnapshot, t: T): Problem[] => (s.status === "done" ? [] : problemsOf(model, s, t));
+
+/** What is still open on finished tasks. `asks`: how many of them ask the person something. */
+export interface LeftOpen {
+  n: number;
+  asks: number;
+  titles: string[];
+}
+
+/** What the chats of these tasks left open when they finished, as the details list it: problems and notes. Others count nothing here. */
+export function leftOpen(model: Model, tasks: readonly TaskSnapshot[], t: T): LeftOpen {
+  const out: LeftOpen = { n: 0, asks: 0, titles: [] };
+  for (const s of tasks) {
+    if (s.status !== "done") continue;
+    const open = [...problemsOf(model, s, t), ...notesOf(s)];
+    const asks = open.filter((p) => p.kind === "needs-you" || Boolean(p.choices?.length));
+    out.n += open.length;
+    out.asks += asks.length;
+    out.titles.push(...[...asks, ...open.filter((p) => !asks.includes(p))].map((p) => (tasks.length > 1 ? `${s.id}: ${p.title}` : p.title)));
+  }
+  return out;
+}
+
+/** Finished tasks that still ask the person something. */
+export const doneAsking = (model: Model, tasks: readonly TaskSnapshot[], t: T): TaskSnapshot[] => tasks.filter((s) => leftOpen(model, [s], t).asks > 0);
 
 /** One problem in the person's language, with what fixes it. */
 export function problemCard(model: Model, s: TaskSnapshot, p: TaskProblem, t: T): Problem {

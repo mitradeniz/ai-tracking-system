@@ -37,6 +37,14 @@ describe("the screen of a project's information", () => {
     expect(page).not.toContain("Aşağıdaki bilgiler");
   });
 
+  it("says when the chats' own user was asked, and what is missing when that could not be", () => {
+    const signedOut = show({ runs: { problem: "signedOut", chatsUser: true, branches: [] }, ci: { workflows: [{ file: "a.yml", name: "CI", on: [], jobs: [] }], others: [] } }, "tr");
+    expect(signedOut).toContain("orada giriş yapılır (docs/chats-user.md)");
+    const missing = show({ runs: { problem: "failed", chatsUser: true, why: "The chats' own macOS user is not set up on this computer. Run …", branches: [] } }, "tr");
+    expect(missing).toContain("Sohbetlerin macOS kullanıcısı bu bilgisayarda kurulu değil.");
+    expect(missing).not.toContain("GitHub'ın cevabı okunamadı");
+  });
+
   it("says plainly what a project does not have", () => {
     const tr = show({}, "tr");
     for (const s of ["CI bulunamadı", "Test, derleme ya da denetim komutu bulunamadı", "Teknolojileri yazan, okunabilen bir dosya bulunamadı", "Projenin kendi klasörü yok"]) expect(tr).toContain(s);

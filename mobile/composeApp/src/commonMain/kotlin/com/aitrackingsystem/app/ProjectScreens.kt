@@ -70,7 +70,6 @@ import com.aitrackingsystem.shared.ringOf
 import com.aitrackingsystem.shared.shownId
 import com.aitrackingsystem.shared.talksOf
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 fun ProjectView.ring() = ringOf(board?.tasks.orEmpty(), board?.needsPerson.orEmpty())
 
@@ -352,6 +351,7 @@ private fun Card(part: RingPart, t: BoardTask, asks: Waiting?, open: (BoardTask)
             Text(t.id, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
         Text(t.title, color = c.strong, fontWeight = FontWeight.Medium)
+        TaskMarks(t)
         val more = (asks?.question ?: t.reason?.let { reasonText(it) })?.let { asks.line(it) }
         more?.let { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis) }
         if (part == RingPart.You) {
@@ -414,6 +414,7 @@ private fun Rows(tasks: List<BoardTask>, open: (BoardTask) -> Unit, color: Color
     Column(Modifier.fillMaxWidth().clickable { open(t) }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
         Text(t.title, color = color)
         Small(listOfNotNull(t.id, more(t)).joinToString(" · "))
+        TaskMarks(t)
         t.away.firstOrNull()?.let { a ->
             val why = awayText(a, short = true)
             Small(if (t.away.size == 1) why else pluralStringResource(Res.plurals.elsewhere_more, t.away.size - 1, why, t.away.size - 1))

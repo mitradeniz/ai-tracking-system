@@ -12,8 +12,11 @@
 > changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
 > for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
 > (the manager and the chat were stand-ins, no AI). Not seen on the phone
-> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
-> off by default (see *Building*).
+> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iPhone app was tried in the simulator only (iOS 27.2), in a debug build
+> against a hub of its own and the server of the test version with the example project: pairing, a wrong code refused, the projects, a task, answering a question, the hub going away and coming back,
+> both languages, the light and the dark look, larger type, on its side; the chat with the manager (a stand-in, no AI): changing, taking back, stopping, a message that failed sent again, two images from the
+> library; the key that asks for the person with the simulator's Face ID: made, approved, a permission given, refused with another face, a message sent with it. **Not on a real iPhone**, so neither the
+> Secure Enclave nor a real face, nor a photo from the camera.
 
 What it does now:
 
@@ -68,6 +71,9 @@ What it does now:
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
   stands; six minutes after the request none is taken any more.
+- **With you, and what a chat waits for**: when you work on a task with its chat yourself, its card says *With you*, and its page since when and how long the manager leaves
+  it alone. When the chat waits for something it started (CI, a deploy), the card and the page say what for, and until when at the latest if the computer knows. Once that time
+  has passed nothing is said of it any more, also while the app is open. A computer that writes neither changes nothing on the screens.
 - **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
@@ -106,18 +112,19 @@ What it does now:
 - Live updates over the hub's stream while the app is open, and on Android, when you turn notifications on, while it is
   closed: see *Notifications*.
 
-Not yet, on iOS: the key that asks for the person, and notifications.
+Not yet, on the iPhone: notifications. [What is different there](#on-an-iphone).
 
 ## Layout
 
 | folder | what |
 |--------|------|
-| `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
+| `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, what the iPhone keeps and its fingerprint or face key, HTTP engines |
 | `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest`. What is about time is written with `timed` (`AppModelTest`), so that a busy computer changes nothing |
 | `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
-| `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
+| `iosApp/` | the iPhone app: the Xcode project, the Swift entry, and the keys in the Secure Enclave (CryptoKit), the vault's two among them. The rest of the iPhone's own part is Kotlin: `iosMain` in `shared` and `composeApp` |
+| `shared/src/iosTest` | tests of the iPhone's own part, on a simulator: `./gradlew -Paitrack.ios=true :shared:iosSimulatorArm64Test`, which runs the shared tests that need no file of the computer there too |
 
 ![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
 
@@ -137,7 +144,7 @@ On Android, off until you say yes to the app's one question (or in the settings)
 app keeps its own connection to your hub and shows the notifications itself.
 
 - **What you get.** One notification for each thing that waits for you: a chat's question or another task that needs you, and what a chat
-  prepared. A tap opens the task, or the project's page at the request. Nothing can be answered or approved on the notification itself. Each is told once, also
+  prepared. One more when somebody opened [the vault](#the-vault) with its recovery page, and one when a chat, or your browser on the Mac, asks for something in it: they name nothing of what is in it or asked, and a tap opens the app. A tap on the others opens the task, or the project's page at the request. Nothing can be answered or approved on the notification itself. Each is told once, also
   when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps their ids and nothing of what they say), and not when
   you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so, for a request the computer where it waits: one of a project that the hub does
   not name (any more) stays. One that opens a project may move to another project's page; it is not told again for that. After a restart of the phone, or an
@@ -184,6 +191,20 @@ Keystore (`PhoneCrypto.kt`)
 **Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
 (`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
 
+## The vault
+
+What it is and protects from, and what its first version leaves out: [vault.md](../docs/cloud/vault.md#what-the-phones-first-version-does). **Made-up secrets only**, until an independent person has reviewed it.
+
+- `VaultModel` (what a person does, what goes to the hub), `VaultBook` (which rosters and changes count), `Vault` (the closed format, held to `protocol/vectors/vault.json`), `VaultKit` with `Argon2` (the recovery page), `Totp`, `Passwords`: all in `shared`, the same on both phones.
+- Of the phone itself: `VaultKeys` (`KeystoreVaultKeys.kt`; `VaultEnclave.swift`), `VaultFiles` (a folder in no backup), `BigMemory` (Argon2id takes 256 MiB, outside the app's heap on Android).
+- What chats ask for: `VaultAsk` (the question, the rules and what cannot be approved; the same as the service's `card.rs`), `VaultChats` in `composeApp` (the request, the service, the rules before and after). [What it does and what was tried](../docs/cloud/vault.md#on-the-phone-that-approves).
+- What the browser on the Mac asks for: `VaultBrowser` in `shared` (a form, an offered password) and in `composeApp` (their cards). [What it does and what was tried](../docs/cloud/vault.md#filling-in-the-macs-browser).
+- Filling in: `VaultFill` (which item belongs to a place, which fields of a form are meant) in `shared`; `Forms.kt` (what Android tells of another app's form), `AppsHere.kt` (which app it is, and the browsers that are believed) and `FillScreen` in `composeApp`; the service `VaultFiller.kt` in `androidApp`. [The rules](../docs/cloud/vault.md#filling-in-on-the-phone). On the iPhone it does not exist: it takes a paid Apple account.
+  To try it in Chrome, turn on *Settings → Autofill and passwords → Autofill settings → Autofill using another service*; it has to be Chrome 145 or newer, and a page with a certificate that the phone trusts.
+- Another password manager's file: `VaultCsv` in `shared`, `VaultTake` in `composeApp`.
+- `shared/src/vaultTest` has a stand-in for the hub and one for the vault's service, which `jvmTest` of `shared` and the screen tests of `composeApp` share. With `AITRACK_SHOTS=<folder>` those tests write pictures of the screens, as the emulator's are black.
+- The kit's six words come from the large word list of the Electronic Frontier Foundation, *EFF's New Wordlists for Random Passphrases* (Joseph Bonneau, July 2016), <https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases>, licensed under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), unchanged but for the layout.
+
 ## Looks and the eye
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
@@ -213,6 +234,7 @@ from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
 `--es access off` (the computer takes no change of a chat's access), `--es requests on|newer` (what chats prepared: one of each sort, or one of a later app),
+`--es yours on|over` (tasks that are with you and a chat that waits for what it started; `over`: that wait's time has passed),
 `--es info doc|empty|newer|broken|none` (what came of the project info) and `--es refresh InfoSlow` (why *Update* fails, a name of `Say`; without it, it works),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
@@ -220,6 +242,10 @@ example's own) and `--es long yes` (words that the dialog has no room for).
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board
 ```
+
+With `--es yours on`, the card and the page of a task that is with you and whose chat waits for a build:
+
+![A task's card with "With you" and what its chat waits for, and the same in sentences on the task's page](docs/app-with-you.png)
 
 The chat with the manager in it:
 
@@ -295,6 +321,7 @@ keys, its pairing and its settings go with it. The phone is then a new device fo
 
 1. **Take the phone out while the old app is still there:** in the app, Settings → *Remove this phone*. If that is not possible any more, press
    *Revoke* next to the phone on the computer (Settings → Cloud).
+   A [vault](#the-vault) on it goes too: have its recovery page and the words first, and finish a recovery that the app calls unfinished.
 2. Uninstall the app, on the phone or with `adb -s <the phone's name> uninstall com.aitrackingsystem.app`.
 3. Install the new one and turn USB debugging off (steps 2 to 6 above).
 4. **Pair again** (step 7): the phone shows a new code. Then set up the fingerprint key and the notifications again, with what they ask the phone for.
@@ -363,13 +390,36 @@ at its source later. Another version is refused until its checksums are there to
 
 The file has what the Android app, its tests and the release build load. The Android build's own tool `aapt2` is another file on each system; those
 for macOS, Linux and Windows are in it for the version used now. After an update of the Android plugin on one system, the first build on
-another asks for step 2 there. Not in it: the iOS targets (step 2 with `-Paitrack.ios=true`), and what does not come through Gradle's libraries, which are the
+another asks for step 2 there. The iPhone app's libraries are in it too; after an update add them with
+`./gradlew -Paitrack.ios=true --write-verification-metadata sha256 :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:iosArm64ResolveResourcesFromDependencies :shared:linkDebugTestIosSimulatorArm64`. Not in it: what does not come through Gradle's libraries, which are the
 Android SDK and the copy of Android that Robolectric loads for the tests. Android Studio's sources and descriptions are let through unchecked, as they never go into the app.
 Gradle itself is checked by `distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
 
-**iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
-`./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP
-wizard (or from JetBrains' template), point its framework build phase at `:composeApp` with that property,
-and add the three Swift files from `iosApp/iosApp/`. The Secure Enclave needs a real iPhone. Installing on
-your own iPhone works with a free Apple ID (the app expires after 7 days); TestFlight, the App Store and
-push notifications need the Apple Developer Program.
+### The iPhone app
+
+It needs a Mac with Apple silicon, Xcode and its iOS simulator. The first build loads Kotlin's compiler for Apple's systems (over 1 GB) and takes several minutes.
+
+- In Xcode: open `mobile/iosApp/iosApp.xcodeproj`, choose a simulator, and run. Xcode has Gradle build the Kotlin part; without a `JAVA_HOME` it takes Android Studio's Java.
+- In a terminal:
+
+  ```sh
+  cd mobile/iosApp
+  xcodebuild -project iosApp.xcodeproj -scheme iosApp -destination "generic/platform=iOS Simulator" build
+  ```
+
+- On your own iPhone: choose your team under *Signing & Capabilities* in Xcode, and run it there. A free Apple ID does (the app expires after 7 days); TestFlight, the App
+  Store and push notifications need the Apple Developer Program. The project names no team: do not commit yours.
+
+The iOS targets are behind a Gradle property (`-Paitrack.ios=true`), so that who builds only the Android app needs neither Xcode nor that compiler.
+The Debug build may reach a hub on the same Mac without https (`Info-Debug.plist`); the Release build may not.
+
+### On an iPhone
+
+- **The key that asks for the person** is in the Secure Enclave and asks for Face ID or Touch ID at each signature; the passcode does not do, and a face or finger added
+  later ends it ([security](../docs/cloud/security.md#the-phones-two-keys)). iOS has room for a line or two in its own dialog, so what comes from elsewhere (a command, a message) is always read on a page of the app first.
+- **No app can forbid a screenshot there.** The picture iOS keeps for the list of recent apps shows nothing of this app, whatever page it was on; opened straight from the app, the list shows the app
+  itself for that moment, but never the open vault. On Android the page before a signature cannot be photographed at all.
+- **In a simulator the keys protect nothing**: it has no Secure Enclave of its own, and it makes no key that asks for a face. The app asks for the simulated face itself there, so that the screens can be tried.
+- **The texts name what the iPhone has**: *Face ID* or *Touch ID* where the Android app says *fingerprint*. Such a text has a second one in `strings.xml`, with `_apple` at the end of its name and
+  `%9$s` where the name goes; `Words.kt` picks it for every screen, and `TextsTest` fails when one is missing. About another device the app says *a face or a finger*, as it does not know which.
+- There are no notifications: the app has no connection while it is closed, and push needs a paid Apple account. So neither when somebody uses the vault's recovery page, **nor when a chat or the browser on the Mac asks for something in the vault**: both are there when the app is opened.

@@ -1,5 +1,6 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,7 +63,6 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.nowMillis
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** The pieces the screens are made of, with the design's sizes. Heights are the least: large type makes them grow. */
 
@@ -227,9 +227,9 @@ fun ago(at: Long): String = if (LocalNow.current - at < 60_000) stringResource(R
 
 /** A screen that scrolls: with large type everything can be reached. */
 @Composable
-fun Scrolling(gap: Int = 16, center: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+fun Scrolling(gap: Int = 16, center: Boolean = false, at: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) =
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(at).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(gap.dp), horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start, content = content,
     )
 
@@ -251,5 +251,6 @@ object Icons {
     val Close by lazy { icon("close", 2.4f, "M6 6l12 12 M18 6L6 18") }
     val Image by lazy { icon("image", 1.8f, "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z M7.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0 M4 18l5.5-5 3.5 3 3-2.5 4.5 4") }
     val Finger by lazy { icon("finger", 1.8f, "M6.500 6.200a8 8 0 0 1 13.300 6c0 1.700-.1 3.300-.4 4.800 M4.300 14.500c.3-1 .4-1.800.4-2.900 0-1.100.2-2.100.6-3 M8.200 19c.7-2 1-4.400 1-6.800a3 3 0 0 1 6 0c0 2.900-.4 5.600-1.200 8 M12.200 12.300c0 2.900-.5 5.700-1.500 8.200") }
+    val Key by lazy { icon("key", 1.8f, "M4.500 15.500a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M11.400 12.700L19.500 4.500 M16 8l3 3") }
     val Settings by lazy { icon("settings", 1.8f, "M4 7h8 M18 7h2 M4 17h2 M12 17h8 M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0") }
 }
