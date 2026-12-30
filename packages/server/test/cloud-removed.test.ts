@@ -22,7 +22,7 @@ describe("the content keys' own record", () => {
     dir = await mkdtemp(path.join(tmpdir(), "aitrack-record-"));
     file = path.join(dir, "keys.json");
   });
-  afterEach(() => rm(dir, { recursive: true, force: true }));
+  afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   const trusts = (...kids: string[]) => new Set(kids);
 
   it("has a device from before its key goes out, whatever the hub says of it later", async () => {
@@ -102,7 +102,7 @@ describe.skipIf(!go)("a device that was taken out, and a hub that does not tell 
   afterEach(() => running.splice(0).forEach((n) => n.stop()));
   afterAll(async () => {
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   /** What the hub says to the computer in place of the truth; undefined: the truth. "pass" lets the request through to it. */

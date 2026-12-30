@@ -16,7 +16,7 @@ let root: string;
 beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "aitrack-computers-"));
 });
-afterAll(() => rm(root, { recursive: true, force: true }));
+afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 describe("what a computer says of itself", () => {
   it("is what the system tells", async () => {

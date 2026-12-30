@@ -90,7 +90,9 @@ describe.skipIf(!go)("opening a project of another computer", () => {
   afterAll(async () => {
     between?.stop();
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    // An app that was closed does not wait for its last writes to its own files, and each makes its folder anew: one that
+    // comes while the folder is deleted leaves it not empty (ENOTEMPTY). So again, until they are over.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   /** A second computer that both sides call one. */
   const second = async (name: string) => {
@@ -579,7 +581,7 @@ describe("what the hub says about projects", () => {
       expect(did).toEqual(["page page.aitrack 1 page.aitrack true", "in the list"]);
       expect(await readdir(dir)).toEqual([path.basename(file)]);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -593,7 +595,7 @@ describe("what the hub says about projects", () => {
       expect([file, made.project, made.settings, made.state]).toEqual([path.join(dir, "page.aitrack"), { id: "page", name: "Page" }, { repoPath: "." }, undefined]);
       expect(Object.keys(made).slice(0, 4)).toEqual(["format", "version", "project", "settings"]);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });
