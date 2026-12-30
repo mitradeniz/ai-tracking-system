@@ -28,7 +28,7 @@ describe("steps of the manager that were refused", () => {
   it("are one line for each reason, with how many and which tasks, in the UI language", () => {
     const run = { id: "m-1", trigger: "manual", provider: "claude", state: "done", startedAt: "2026-12-30T00:00:00Z", forYou: [], actions: steps } as unknown as ManagerRun;
     const html = (lang: Lang) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(NotDone, { run })));
-    const lines = html("tr").split("<li>").slice(1).map((l) => l.replace(/<[^>]*>/g, ""));
+    const lines = html("tr").split("<li>").slice(1).map((l) => l.split(/<[^>]*>/).join(""));
     expect(lines).toEqual([
       "Kapattı · 3 adım: ui-today, ios-auth — görev bir karar beklemiyordu",
       "Cevap yazdı T1 — görev bir karar beklemiyordu",
