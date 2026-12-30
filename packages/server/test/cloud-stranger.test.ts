@@ -88,7 +88,7 @@ describe.skipIf(!go)("a project that a computer manages which is not trusted her
     for (const n of nodes) n.stop();
     await app?.close();
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("is said with the computer's name, never its id, until the person trusts it or revokes it", { timeout: 150_000 }, async () => {

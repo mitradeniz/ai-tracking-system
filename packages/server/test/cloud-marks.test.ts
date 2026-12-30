@@ -87,7 +87,7 @@ describe.skipIf(!go)("what was said about the tasks counts on every computer", (
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "AITRACK_NO_LOGIN_SHELL"]) if (env[k] === undefined) delete process.env[k];
   });
-  afterAll(() => rm(root, { recursive: true, force: true }));
+  afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** Both on, each trusts the other, and the first one manages. */
   const both = async (name: string) => {
@@ -369,7 +369,7 @@ describe("what another computer says of a task that is with a chat here", () => 
       expect("T-9" in runs.store.withPerson(key)).toBe(false);
     } finally {
       await app.close();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

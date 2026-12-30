@@ -107,7 +107,7 @@ describe("the person's word from a phone", () => {
     const actions: NodeActions = { projects: () => [{ key: "k", hubId: "shop", name: "Shop" }, { key: "o", hubId: "other", name: "Other" }], run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null, requests: requestsHere(chats, (key) => (key === "k" ? "shop" : undefined), HOME) };
     runner = new CommandRunner(mac, trust, () => allow, actions);
   });
-  afterEach(() => rm(dir, { recursive: true, force: true }));
+  afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   const sign = async (from: typeof mac, args: object, { project = "shop", at = Date.now() } = {}) =>
     signEnvelope(from.sign, from.kid, { ...newPayload("command", mac.kid, { box: await boxJson("command", from.kid, mac.kid, mac.enc, { project, action: "request.decide", args: args as Record<string, unknown> }) }), iat: at, exp: at + 60_000 });

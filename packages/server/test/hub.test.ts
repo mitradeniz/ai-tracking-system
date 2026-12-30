@@ -13,7 +13,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   // Also when a test failed: one that is left would keep the test run from ending.
   for (const child of started.splice(0)) child.kill("SIGKILL");
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const soon = (ms: number) => new Promise((r) => setTimeout(r, ms));

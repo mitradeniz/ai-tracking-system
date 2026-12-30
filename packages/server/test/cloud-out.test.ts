@@ -81,7 +81,7 @@ describe.skipIf(!go)("what a phone can open on the hub", () => {
   afterAll(async () => {
     await app?.close();
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("has nothing that the board hides: not in an event, nor in any revision of a document", { timeout: 60_000 }, async () => {
@@ -176,7 +176,7 @@ describe.skipIf(!go)("the projects a policy names", () => {
   afterEach(() => node?.stop());
   afterAll(async () => {
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("are the ones that go to the hub; the others' documents are emptied, and nothing goes out by a policy that cannot be read", { timeout: 60_000 }, async () => {

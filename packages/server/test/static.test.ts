@@ -30,7 +30,7 @@ describe("the files of the app's page", () => {
 
   afterAll(async () => {
     await app?.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("are kept by the window only when their name changes with what is in them", async () => {

@@ -61,7 +61,7 @@ describe("the row of a computer's events", () => {
 describe("reading what the others did", () => {
   let dir: string;
   beforeAll(async () => void (dir = await mkdtemp(path.join(tmpdir(), "aitrack-row-"))));
-  afterAll(() => rm(dir, { recursive: true, force: true }));
+  afterAll(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** A hub with these events, two at a time; "without": the places it leaves out. */
   const reading = async (file: string) => {
@@ -236,7 +236,7 @@ describe("a computer that is trusted later", () => {
     await add("d");
     expect(await push()).toEqual([["d", "d", 2, undefined]]);
     expect((await push("x")).map(([oid, , , prev]) => [oid, prev])).toEqual([["1.d", 0]]);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
 
@@ -307,7 +307,7 @@ describe.skipIf(!go)("two computers with one project", () => {
   afterAll(async () => {
     between?.stop();
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   /** The first computer and one more that trust each other; each test has a second one of its own. */

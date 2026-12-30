@@ -26,7 +26,7 @@ beforeEach(async () => {
   revs = [];
   all = [];
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 /** A computer with its own file and state; all are at the same hub, which keeps every revision. */
 async function computer(name: string, start = plan()) {

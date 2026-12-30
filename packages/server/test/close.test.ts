@@ -19,6 +19,6 @@ it("has written what the person changed last when the app is closed, and writes 
       expect(await readFile(path.join(folder, `${key}.json`), "utf8")).toContain(`change ${round}/30 on`);
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
