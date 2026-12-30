@@ -108,5 +108,8 @@ fun barWidths(counts: List<Int>, room: Float, least: Float): List<Float> {
 /** What was finished, the last first. One without a time is older than all that have one; among those the plan's order says it. */
 fun lastDone(tasks: List<BoardTask>): List<BoardTask> = tasks.filter { it.status == "done" }.asReversed().sortedByDescending { t -> t.at?.let(::epochMs) ?: Long.MIN_VALUE }
 
+/** What was finished and still asks the person something, the last first. */
+fun doneAsking(tasks: List<BoardTask>): List<BoardTask> = lastDone(tasks).filter { it.leftOpen?.asks?.isNotEmpty() == true }
+
 /** What comes next, in the plan's order: what could begin now, then what waits for something. */
 fun nextUp(tasks: List<BoardTask>): List<BoardTask> = tasks.sortedBy { it.status != "ready" || it.later != null }

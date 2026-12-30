@@ -2,6 +2,7 @@ package com.aitrackingsystem.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.AwayWait
 import com.aitrackingsystem.shared.AwayWhy
 import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.LeftOpen
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.Reason
 import com.aitrackingsystem.shared.RingPart
@@ -66,6 +68,7 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     if (task.reason != null && asks.none { it.question == task.reason }) Heard(stringResource(Res.string.task_reason)) { Reasoned(task.reason!!) }
     if (task.away.isNotEmpty()) Fact(stringResource(Res.string.task_elsewhere), *task.away.map { awayText(it) }.toTypedArray())
     if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
+    task.leftOpen?.let { Left(it) }
     task.last?.let { Heard(stringResource(Res.string.task_last)) { Marked(it) } }
     task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
     val reaches = state.reaches(view.id)
@@ -89,6 +92,25 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
         }
     }
 }
+
+/** What a finished task still asks, whole, and that it is answered at the computer; of the other notes how many there are. */
+@Composable
+private fun Left(left: LeftOpen) = Heard(leftWords(left)) {
+    for (a in left.asks) Panel(padding = PaddingValues(14.dp), gap = 6) {
+        val detail = a.detail
+        if (a.question != null) Marked(a.question!!, color = Look.current.colors.strong)
+        else Text(stringResource(if (detail != null) Res.string.left_steps else Res.string.left_unsaid), color = Look.current.colors.strong)
+        detail?.let { Marked(it) }
+    }
+    Small(stringResource(if (left.asks.isEmpty()) Res.string.left_read else Res.string.left_answer))
+}
+
+/** "2 open notes · 1 question for you". */
+@Composable
+fun leftWords(left: LeftOpen): String = listOfNotNull(
+    pluralStringResource(Res.plurals.left_notes, left.n, left.n),
+    left.asks.size.takeIf { it > 0 }?.let { pluralStringResource(Res.plurals.left_asks, it, it) },
+).joinToString(" · ")
 
 fun partName(part: RingPart) = when (part) {
     RingPart.You -> Res.string.group_you
@@ -116,10 +138,11 @@ fun reasonWords(text: String): Pair<StringResource?, List<Any>> = when (val r = 
     is Reason.Own -> null to emptyList()
 }
 
-/** On a task's card and its line in the list: that it is with the person, and what its chat waits for while that counts. Nothing for all others. */
+/** On a task's card and its line in the list: that it is with the person, what it left open when it was done, and what its chat waits for while that counts. Nothing for all others. */
 @Composable
 fun TaskMarks(t: BoardTask) {
     if (t.withPerson != null) Text(stringResource(Res.string.with_you), color = Look.current.colors.strong, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    t.leftOpen?.let { Small(leftWords(it)) }
     t.watching?.takeIf { it.still(LocalNow.current) }?.let { w ->
         val what = w.what ?: stringResource(Res.string.watch_unsaid)
         // The time first: a long text is cut at its end.

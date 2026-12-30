@@ -93,6 +93,26 @@ class BoardTest {
     }
 
     @Test
+    fun readsWhatAFinishedTaskLeftOpen() {
+        val asks = listOf(LeftAsk("Yazı tipi hangisi olsun?", "İkisi de lisanslı. Inter daha sakin, Space Grotesk daha dikkat çekici."), LeftAsk(null, "npx playwright install"))
+        assertEquals(mapOf("T-02" to LeftOpen(1), "T-03" to LeftOpen(3, asks)), board.tasks.filter { it.leftOpen != null }.associate { it.id to it.leftOpen })
+        assertEquals(listOf("T-03"), doneAsking(board.tasks).map { it.id })
+        // An older computer does not say it. Nothing else is different: not the ring, the numbers, nor what waits for the person.
+        val older = board.copy(tasks = board.tasks.map { it.copy(leftOpen = null) })
+        assertEquals(ringOf(older.tasks, older.needsPerson.orEmpty()), ringOf(board.tasks, board.needsPerson.orEmpty()))
+        assertEquals(progressOf(older.tasks, older.needsPerson.orEmpty()), progressOf(board.tasks, board.needsPerson.orEmpty()))
+        assertEquals(RingPart.Done, partOf(task("T-03"), board.needsPerson.orEmpty()))
+        assertFalse("T-03" in board.needsPerson.orEmpty())
+        assertEquals(emptyList(), doneAsking(older.tasks))
+        // What cannot be read leaves the task as it is without it; on a task that is not done it says nothing.
+        fun left(value: String, status: String = "done") = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[{"id":"A","title":"a","status":"$status","leftOpen":$value}]}"""))!!.tasks.single().leftOpen
+        for (none in listOf("null", "7", "\"2\"", "[]", "{}", """{"n":0}""", """{"n":-1}""", """{"n":"2"}""", """{"n":1.5}""")) assertNull(left(none), none)
+        assertEquals(LeftOpen(2), left("""{"n":2,"asks":"many"}"""))
+        assertEquals(LeftOpen(2, listOf(LeftAsk("Now?"))), left("""{"n":2,"asks":[7,{"question":"No\u200Bw?","detail":""}]}"""))
+        assertNull(left("""{"n":2}""", "blocked"))
+    }
+
+    @Test
     fun saysWhatEachChatMayDo() {
         assertEquals(
             listOf(
@@ -177,8 +197,9 @@ class BoardTest {
     fun whatItDoesNotKnowIsLeftOut() {
         val b = assertNotNull(readBoard(v.getValue("newer")))
         assertEquals(readBoard(v.getValue("newerRead")), b)
-        assertEquals(listOf("T-06", "T-07", "T-08"), b.tasks.map { it.id })
-        assertEquals(listOf(emptyList(), listOf(AwayWait(null, "Mac Studio"), AwayWait(AwayWhy.Busy)), emptyList()), b.tasks.map { it.away })
+        assertEquals(listOf("T-06", "T-07", "T-08", "T-09", "T-10"), b.tasks.map { it.id })
+        assertEquals(listOf(emptyList(), listOf(AwayWait(null, "Mac Studio"), AwayWait(AwayWhy.Busy)), emptyList(), emptyList(), emptyList()), b.tasks.map { it.away })
+        assertEquals(listOf(null, null, null, LeftOpen(4, listOf(LeftAsk("Which headline?"), LeftAsk())), null), b.tasks.map { it.leftOpen })
         assertEquals(setOf("task.answer"), b.tasks[0].can)
         assertEquals("paused", b.tasks[1].status)
         assertEquals(2, b.waiting?.size)

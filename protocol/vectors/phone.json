@@ -28,7 +28,8 @@
         "status": "done",
         "shown": "done",
         "agent": "claude-a",
-        "at": "2026-01-15T07:55:00.000Z"
+        "at": "2026-01-15T07:55:00.000Z",
+        "leftOpen": {"n": 1}
       },
       {
         "id": "T-03",
@@ -36,7 +37,14 @@
         "status": "done",
         "shown": "done",
         "agent": "codex-a",
-        "at": "2026-01-15T08:20:00.000Z"
+        "at": "2026-01-15T08:20:00.000Z",
+        "leftOpen": {
+          "n": 3,
+          "asks": [
+            {"question": "Yazı tipi hangisi olsun?", "detail": "İkisi de lisanslı. Inter daha sakin, Space Grotesk daha dikkat çekici."},
+            {"detail": "npx playwright install"}
+          ]
+        }
       },
       {
         "id": "T-04",
@@ -262,6 +270,8 @@
         "away": [{"why": "asleep", "name": "Mac Studio", "until": "soon", "mood": "calm"}, {"why": "busy", "name": 7}, "MacBook Air"]
       },
       {"id": "T-08", "title": "Browser QA and Lighthouse", "status": "ready", "away": "everywhere"},
+      {"id": "T-09", "title": "Copy review", "status": "done", "leftOpen": {"n": 4, "mood": "calm", "asks": [{"question": "Which headline?", "tone": "warm"}, "later", {"question": 7}]}},
+      {"id": "T-10", "title": "Favicon", "status": "done", "leftOpen": "a few"},
       {"title": "A task without an id cannot be read"}
     ],
     "waiting": [
@@ -305,7 +315,9 @@
         "can": ["task.answer"]
       },
       {"id": "T-07", "title": "Switch the form to the real API", "status": "paused", "away": [{"name": "Mac Studio"}, {"why": "busy"}]},
-      {"id": "T-08", "title": "Browser QA and Lighthouse", "status": "ready"}
+      {"id": "T-08", "title": "Browser QA and Lighthouse", "status": "ready"},
+      {"id": "T-09", "title": "Copy review", "status": "done", "leftOpen": {"n": 4, "asks": [{"question": "Which headline?"}, {}]}},
+      {"id": "T-10", "title": "Favicon", "status": "done"}
     ],
     "waiting": [
       {

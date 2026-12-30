@@ -1071,6 +1071,7 @@ A task:
 | `watching?` | `{what, until?}`: its chat waits for something it started and goes on by itself; `until`: at the latest then its computer looks. Also of a chat on another computer |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
 | `away?` | why it is `ready` and waits for a chat on another computer: `[{why?, name?, until?}]`, one for each computer (at most 10), the one its chat worked on last first. More below |
+| `leftOpen?` | only when it is `done`: `{n, asks?: [{question?, detail?}]}`, what its chat left open. More below |
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
 
 In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
@@ -1088,6 +1089,13 @@ In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what t
 `sent` the task has no `can`: the computer would refuse to begin it here or to hold it back until it is known what became of it. The field is only shown; no command goes
 with it. A `why` that the reader does not know is left out and the entry stays: the phone says then that this computer cannot take the task now. An entry or a field that
 cannot be read does not take the task with it. Without `away` nothing is said: the task waits for no other computer, or the computer's app is older. A phone from before it leaves it out.
+
+**`leftOpen`** is what the desktop app shows as *open notes* on a finished task, by the same rule (`leftOnDone` in `packages/core/src/needs.ts`). `n` is how many problems and
+notes are open (1 or more), and `asks` has an entry for each of those that asks the person something (at most 30): what a report calls `needs-you` or gives options for, and steps the chat was refused.
+`question` and `detail` are the chat's words (500 and 1500 characters), cleaned like those of `waiting`; without `question` they are the refused steps, listed in `detail`. **Of the other
+notes only the number goes out**, and of a question neither its options nor its `fix`. The task stays `done`: it is in neither `waiting` nor another number of `counts`, no command goes with it, and the phone tells
+nobody about it. The person answers or closes it at the computer; then it is gone from the next board. A `leftOpen` that cannot be read, or on a task that is not `done`, is left out, and the task stays; an entry of `asks` that is no
+object is left out alone. Without it nothing is said: nothing is open, or the computer's app is older. A phone from before it leaves it out.
 
 `waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
 one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question

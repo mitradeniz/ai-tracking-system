@@ -122,6 +122,22 @@ describe("what the phone reads (protocol/vectors/phone.json, Kotlin reads the sa
     for (const why of AWAY_WHY) expect(readPhoneBoard({ ...vectors.older, tasks: [{ id: "T-1", title: "x", status: "ready", away: [{ why }] }] })!.tasks[0]!.away).toEqual([{ why }]);
   });
 
+  it("says what a finished task left open, and an app of either age reads the rest without it", () => {
+    const left = board.tasks.filter((t) => t.leftOpen);
+    expect(left.map((t) => [t.id, t.status, t.leftOpen!.n, t.leftOpen!.asks?.length])).toEqual([["T-02", "done", 1, undefined], ["T-03", "done", 3, 2]]);
+    for (const t of left) for (const a of t.leftOpen!.asks ?? []) expect([a.question?.length ?? 0, a.detail?.length ?? 0].every((n, i) => n <= [PHONE_LIMITS.question, PHONE_LIMITS.detail][i]!)).toBe(true);
+    // It stands in no list and no number of what waits.
+    expect(board.waiting!.some((w) => left.some((t) => t.id === w.task))).toBe(false);
+    expect(new Set(left.map((t) => t.shown))).toEqual(new Set(["done"]));
+    // From an older computer: the same board without the field.
+    const older = { ...board, tasks: board.tasks.map(({ leftOpen: _, ...t }) => t) };
+    expect(readPhoneBoard(older)).toEqual(older);
+    // One that cannot be read does not take the task with it.
+    const read = (leftOpen: unknown) => readPhoneBoard({ ...vectors.older, tasks: [{ id: "T-1", title: "x", status: "done", leftOpen }] })!.tasks[0]!;
+    for (const none of [null, 7, "2", [], {}, { n: 0 }, { n: -1 }, { n: "2" }, { n: 1.5 }]) expect(read(none), JSON.stringify(none)).toEqual({ id: "T-1", title: "x", status: "done" });
+    expect(read({ n: 2, asks: "many" }).leftOpen).toEqual({ n: 2 });
+  });
+
   it("never moves an option up into the place of one it cannot read", () => {
     const item = { id: "w_0123456789012345678901", task: "T-06", kind: "decision", since: "2026-01-15T09:00:00Z", question: "Delete it?", text: true };
     const read = (choices: unknown) => readPhoneBoard({ ...vectors.older, waiting: [{ ...item, choices }] })!.waiting![0]!;
