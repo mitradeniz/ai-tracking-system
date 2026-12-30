@@ -33,9 +33,9 @@
     <string name="pair_opened">Göz açıldı</string>
     <string name="pair_new_code">Yeni kod oluştur</string>
     <string name="cancel">Vazgeç</string>
-    <string name="status_live">%1$s, canlı</string>
-    <string name="status_seen">%1$s, son görülen %2$s</string>
-    <string name="status_never">%1$s, henüz görülmedi</string>
+    <string name="status_live">Canlı</string>
+    <string name="status_seen">En son %1$s</string>
+    <string name="status_never">Henüz görülmedi</string>
     <string name="status_connecting">Bağlanıyor…</string>
     <string name="status_computer">Bilgisayar</string>
     <string name="home_connecting">Göz açılıyor</string>

@@ -1,5 +1,6 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Link
@@ -46,7 +47,8 @@ class ComputersTest {
         when (m.name) { "watchVitals", "watchPresence" -> Unit; "getVault" -> null; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
     } as Phone
 
-    private fun screen(s: UiState, look: Look = Look.Ra) = Screen(look) { ComputersScreen(s, looks) {} }
+    /** The time is given as the app gives it: without that it stays what it was when the first test asked for it. */
+    private fun screen(s: UiState, look: Look = Look.Ra) = nowMillis().let { now -> Screen(look) { CompositionLocalProvider(LocalNow provides now) { ComputersScreen(s, looks) {} } } }
 
     @Test
     fun aConnectedComputerSaysHowItIsNow() {
@@ -113,7 +115,7 @@ class ComputersTest {
         val went = mutableListOf<String>()
         val desk = Desk(noPhone(), mutableStateMapOf(), MainScope(), go = { went += "$it" }, open = { _, _ -> }, stop = {})
         val eye = Screen(Look.Ra) { HomeScreen(state(), desk) }
-        eye.touch(eye.texts().first { it.endsWith(", live") })
+        eye.touch("Live")
         val settings = Settings(object : Prefs {
             override fun get(key: String): String? = null
             override fun set(key: String, value: String?) = Unit

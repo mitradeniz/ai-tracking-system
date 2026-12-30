@@ -37,9 +37,9 @@
     <string name="pair_new_code">Make a new code</string>
     <string name="cancel">Cancel</string>
     <!-- The eye's screen -->
-    <string name="status_live">%1$s, live</string>
-    <string name="status_seen">%1$s, last seen %2$s</string>
-    <string name="status_never">%1$s, not seen yet</string>
+    <string name="status_live">Live</string>
+    <string name="status_seen">Seen %1$s</string>
+    <string name="status_never">Not seen yet</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_computer">Computer</string>
     <string name="home_connecting">The eye is opening</string>
