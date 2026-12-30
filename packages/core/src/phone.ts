@@ -41,6 +41,8 @@ export const PHONE_LIMITS = {
   waiting: 50,
   waitsFor: 20,
   away: 10,
+  /** What a finished task still asks: as many as one report may have. */
+  leftAsks: 30,
 } as const;
 
 /** An entry that cannot be read is left out; the others still count. */
@@ -125,6 +127,12 @@ export const PhoneAwaySchema = z.object({
   until: time.optional().catch(undefined),
 });
 
+/** One thing a finished task still asks the person, in its chat's words. Without "question": steps it was refused, which "detail" lists. */
+export const PhoneLeftAskSchema = z.object({
+  question: z.string().optional().catch(undefined),
+  detail: z.string().optional().catch(undefined),
+});
+
 export const PhoneTaskSchema = z.object({
   id: taskId,
   title: z.string(),
@@ -151,6 +159,14 @@ export const PhoneTaskSchema = z.object({
   computer: z.string().optional(),
   /** Why it is ready and waits for another computer, one entry for each. Missing: it does not, or the computer's app is older. */
   away: list(PhoneAwaySchema).optional().catch(undefined),
+  /**
+   * Only with status "done": what its chat left open. "n": how many, "asks": those of them that ask the person something. It
+   * stands in nobody's way and is in no other number. Missing: nothing is open, or the computer's app is older.
+   */
+  leftOpen: z
+    .object({ n: z.number().int().positive(), asks: list(PhoneLeftAskSchema).optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
   /** The commands that do something for this task now. The computer checks again when one comes. */
   can: z
     .array(z.string())

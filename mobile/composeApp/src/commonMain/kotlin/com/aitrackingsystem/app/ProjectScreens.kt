@@ -55,12 +55,14 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.Progress
+import com.aitrackingsystem.shared.LeftOpen
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.barWidths
+import com.aitrackingsystem.shared.doneAsking
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.lastDone
 import com.aitrackingsystem.shared.nextUp
@@ -255,6 +257,8 @@ fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk, sought: String?
             if (short) RowButton(if (whole) stringResource(Res.string.tasks_fewer) else pluralStringResource(Res.plurals.tasks_more, all.size - NEXT_SHOWN, all.size - NEXT_SHOWN)) { whole = !whole }
         }
     }
+    // Done stays done: they are among the finished ones too, and in no number of what waits for the person.
+    doneAsking(board.tasks).takeIf { it.isNotEmpty() }?.let { Group(stringResource(Res.string.tasks_done_asks), it.size) { Rows(it, open, Look.current.colors.text) { t -> board.chat(t.agent) } } }
     parts[RingPart.Done]?.let { DoneTasks(view.id, it, open) }
 }
 
@@ -363,9 +367,12 @@ private fun Card(part: RingPart, t: BoardTask, asks: Waiting?, open: (BoardTask)
 }
 
 @Composable
-private fun Group(part: RingPart, count: Int, rows: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun Group(part: RingPart, count: Int, rows: @Composable ColumnScope.() -> Unit) = Group(stringResource(partName(part)), count, rows)
+
+@Composable
+private fun Group(name: String, count: Int, rows: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(partName(part)), Modifier.weight(1f).semantics { heading() }, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(name, Modifier.weight(1f).semantics { heading() }, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Small("$count")
     }
     Panel(padding = PaddingValues(0.dp), gap = 0, content = rows)
@@ -385,7 +392,12 @@ private fun DoneTasks(project: String, tasks: List<BoardTask>, open: (BoardTask)
             }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            Text(stringResource(Res.string.tasks_done), Modifier.weight(1f), color = c.strong, fontWeight = FontWeight.Medium)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(Res.string.tasks_done), color = c.strong, fontWeight = FontWeight.Medium)
+                // Seen while they are folded away as well.
+                val left = tasks.mapNotNull { it.leftOpen }
+                if (left.isNotEmpty()) Small(leftWords(LeftOpen(left.sumOf { it.n }, left.flatMap { it.asks })))
+            }
             Text("${tasks.size}", color = c.soft)
             Icon(if (shown == 0) Icons.Right else Icons.Down, null, Modifier.size(18.dp), tint = c.soft)
         }

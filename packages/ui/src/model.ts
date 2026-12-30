@@ -1,5 +1,5 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, withWatch, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { leftOnDone, managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, withWatch, type LeftItem, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -1120,12 +1120,11 @@ export interface LeftOpen {
 export function leftOpen(model: Model, tasks: readonly TaskSnapshot[], t: T): LeftOpen {
   const out: LeftOpen = { n: 0, asks: 0, titles: [] };
   for (const s of tasks) {
-    if (s.status !== "done") continue;
-    const open = [...problemsOf(model, s, t), ...notesOf(s)];
-    const asks = open.filter((p) => p.kind === "needs-you" || Boolean(p.choices?.length));
+    const open = leftOnDone(viewOf(model), s);
     out.n += open.length;
-    out.asks += asks.length;
-    out.titles.push(...[...asks, ...open.filter((p) => !asks.includes(p))].map((p) => (tasks.length > 1 ? `${s.id}: ${p.title}` : p.title)));
+    out.asks += open.filter((x) => x.asks).length;
+    const title = (x: LeftItem) => ("note" in x ? x.note : problemCard(model, s, x.problem, t)).title;
+    out.titles.push(...open.map((x) => (tasks.length > 1 ? `${s.id}: ${title(x)}` : title(x))));
   }
   return out;
 }

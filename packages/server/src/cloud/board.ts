@@ -16,6 +16,7 @@ import {
   heldElsewhere,
   hubProjectId,
   lastQuestion,
+  leftOnDone,
   leftThere,
   MANAGER_LAST,
   MOST_WATCHED,
@@ -463,6 +464,22 @@ function watchOf(state: BoardState, view: TaskView): { what: string; until?: str
   return { what, ...(w && { until: w.until }) };
 }
 
+/**
+ * What a finished task's chat left open: how many, and the words of what asks the person something. Of the rest only the number
+ * goes out, and nothing can be picked: it is read and closed at the computer.
+ */
+function leftOpenOf(state: BoardState, view: TaskView, s: TaskSnapshot): PhoneTask["leftOpen"] {
+  const left = leftOnDone(howItRuns(state), s);
+  if (!left.length) return undefined;
+  const q = state.windowAsks?.(view.runtime.agent ?? view.task.agent);
+  const asks = left.filter((x) => x.asks).slice(0, PHONE_LIMITS.leftAsks).map((x) => {
+    const d = "note" in x ? { question: x.note.title, detail: x.note.detail } : draftOf(x.problem as PersonAsk, q);
+    const [question, detail] = [words(d.question, PHONE_LIMITS.question).text, words(d.detail, PHONE_LIMITS.detail).text];
+    return { ...(question && { question }), ...(detail && { detail }) };
+  });
+  return { n: left.length, ...(asks.length && { asks }) };
+}
+
 /** What waits, with what the chats on other computers ask and the manager here does not answer, oldest first. */
 function withTheirs(own: Waiting[], state: BoardState): Waiting[] {
   const out = own.map((w) => {
@@ -508,6 +525,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const can = commandsFor(state, view, waiting);
       const yours = talksWithChat({ planned: new Map([[view.task.id, view.task.agent]]), withPerson: runners.settings.withPerson }, s);
       const watched = watchOf(state, view);
+      const leftOpen = leftOpenOf(state, view, s);
       return {
         id: view.task.id,
         title: one(view.task.title, PHONE_LIMITS.title),
@@ -523,6 +541,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         ...(watched && { watching: watched }),
         ...(held && until && Date.parse(until) > now && { later: { at: until, by: held.by, ...(note && { note }) } }),
         ...(away.length && { away }),
+        ...(leftOpen && { leftOpen }),
         ...(can.length && { can }),
       };
     }),
