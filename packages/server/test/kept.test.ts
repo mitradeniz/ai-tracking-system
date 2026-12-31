@@ -153,6 +153,131 @@ describe("the manager's notes on two computers", () => {
     expect(texts(full)).not.toContain("Rule 0");
   });
 
+  // The clock is set for each note: it was the later number of the manager's copy that took the person's along.
+  describe("a rule of the person, and the same words of the manager on another computer", () => {
+    const START = Date.parse("2026-12-31T10:00:00.000Z");
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: START }));
+    afterEach(() => void vi.useRealTimers());
+    const RULE = "No force push";
+    const at = (s: number) => void vi.setSystemTime(START + s * 1000);
+    const rules = (k: KeptByManager, n: number) => {
+      for (let i = 0; i < n; i += 1) k.add(`Rule ${i}`, "person");
+    };
+    /** All tell all, until nothing changes. */
+    const settle = (...all: KeptByManager[]) => {
+      for (let i = 0; i < 6; i += 1) if (!all.flatMap((a) => all.map((b) => a !== b && tell(a, b).notes)).includes(true)) break;
+      const docs = all.map((k) => JSON.stringify(keptDoc(k.tells(NONE))));
+      expect(new Set(docs).size).toBe(1);
+    };
+    const ofPerson = (k: KeptByManager) => k.list().filter((n) => n.from === "person").map((n) => n.text);
+
+    it("stays on both when they come together and there are too many", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      rules(one, MAX_NOTES - 1);
+      at(10);
+      one.add(RULE, "person");
+      at(15);
+      two.add(RULE, "manager", false);
+      at(20);
+      two.add("Node 24 is installed", "manager", false);
+      settle(one, two);
+      for (const k of [one, two]) {
+        expect(ofPerson(k)).toHaveLength(MAX_NOTES);
+        expect(ofPerson(k)).toContain(RULE);
+        expect(k.list()).toHaveLength(MAX_NOTES);
+      }
+    });
+
+    it("stays when the manager's was pushed out there before anybody heard of the other's", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      at(10);
+      two.add(RULE, "manager", false);
+      at(20);
+      for (let i = 0; i < MAX_NOTES; i += 1) two.add(`Fact ${i}`, "manager", false);
+      expect(texts(two)).not.toContain(RULE);
+      settle(one, restart(two));
+      expect(ofPerson(one)).toEqual([RULE]);
+      settle(one, two);
+      expect(ofPerson(two)).toEqual([RULE]);
+    });
+
+    const doc = (k: KeptByManager) => JSON.stringify(keptDoc(k.tells(NONE)));
+    const show = (said: string, to: KeptByManager) => to.take(cleanKept(JSON.parse(said) as Kept));
+    const facts = (k: KeptByManager, name: string) => {
+      for (let i = 0; i < MAX_NOTES; i += 1) k.add(`${name} ${i}`, "manager", false);
+    };
+
+    it("an old document that the hub shows again takes no mark of a phone off, and brings no note back", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      settle(one, two);
+      const old = doc(one);
+      at(10);
+      expect(two.drop(RULE)).toBe(true);
+      settle(one, two);
+      for (const k of [one, two]) expect([show(old, k).notes, texts(k)]).toEqual([false, []]);
+      // The same words again, from a phone without the fingerprint.
+      at(20);
+      two.add(RULE, "phone", false);
+      settle(one, two);
+      for (const k of [one, two]) expect([show(old, k).notes, k.list()[0]!.everyday]).toEqual([false, true]);
+      // Then it makes room: that is no reason to believe the old document either.
+      const marked = doc(two);
+      at(30);
+      facts(two, "Fact");
+      for (const said of [old, marked]) expect([show(said, two).notes, texts(two).includes(RULE)]).toEqual([false, false]);
+      settle(one, two);
+      for (const k of [one, two, restart(one), restart(two)]) for (const said of [old, marked]) expect([show(said, k).notes, texts(k).includes(RULE)]).toEqual([false, false]);
+    });
+
+    it("one that the person took away does not come back with a computer that was off, also when it made room later", () => {
+      const [one, two, off] = [new KeptByManager(), new KeptByManager(), new KeptByManager()];
+      off.add(RULE, "person");
+      settle(one, two, off);
+      at(10);
+      one.drop(RULE);
+      settle(one, two);
+      at(20);
+      two.add(RULE, "manager", false);
+      settle(one, two);
+      // The one that pushes it out was not the one that heard the person.
+      at(30);
+      const last = restart(one);
+      facts(last, "Fact");
+      settle(last, two, off);
+      for (const k of [last, two, off]) expect(texts(k)).not.toContain(RULE);
+      // But one that the person wrote after that does stay.
+      at(40);
+      off.add(RULE, "person");
+      settle(last, two, off);
+      for (const k of [last, two, off]) expect(ofPerson(k)).toEqual([RULE]);
+    });
+
+    it("goes together with a version that does not know of this: as before there, and nothing goes back and forth", () => {
+      const strip = (said: string) => JSON.stringify(JSON.parse(said), (key, x: unknown) => (key === "room" || key === "over" ? undefined : x));
+      const [one, older] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      at(10);
+      older.add(RULE, "manager", false);
+      at(20);
+      facts(older, "Fact");
+      // It says no more than that the note is gone, and that is believed, as it was.
+      for (let i = 0; i < 3; i += 1) {
+        show(strip(doc(older)), one);
+        show(strip(doc(one)), older);
+      }
+      expect([one, older].map((k) => texts(k).includes(RULE))).toEqual([false, false]);
+      expect([show(strip(doc(older)), one).notes, show(strip(doc(one)), older).notes]).toEqual([false, false]);
+      // Its file has the numbers where they were, and a file from it is read.
+      const file = JSON.parse(JSON.stringify(older.file())) as { kept: { gone: Record<string, number>; room?: object } };
+      expect(file.kept.gone[noteId(RULE)]).toEqual(expect.any(Number));
+      expect(doc(restart(older))).toBe(doc(older));
+      delete file.kept.room;
+      expect(strip(doc(new KeptByManager(file)))).toBe(strip(doc(older)));
+    });
+  });
+
   it("while the person has one computer: 20 in all, and the manager's do not go to one that comes later", () => {
     const [one, two] = [new KeptByManager(), new KeptByManager()];
     for (let i = 0; i < 5; i += 1) one.add(`Rule ${i}`, "person", undefined, true);

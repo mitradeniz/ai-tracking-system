@@ -876,7 +876,7 @@ The manager has no conversation of its own: it goes by its standing notes (*What
 are kept in `manager/<project>.json` of each computer, and the computers tell each other in `kept` of the document above
 (`packages/core/src/kept.ts`, `packages/server/src/cloud/kept.ts`, `packages/server/src/runners/kept.ts`):
 
-`{notes: [{id, n, v: {text, at, by} | null}], left: [{task, n, v: {at, event, message?, everyday?}}], project?: {n, at, texts}}`
+`{notes: [{id, n, v: {text, at, by} | null, room?, over?}], left: [{task, n, v: {at, event, message?, everyday?}}], project?: {n, at, texts}}`
 
 **Which note is whose.**
 
@@ -913,7 +913,16 @@ As before, a message without the fingerprint drops only notes marked `phone`, an
 
 **At most 20** notes of the project, the same ones on every computer, and at most 20 that are only one computer's: neither pushes out the other, so what is
 to be left alone on one computer is not lost to rules from elsewhere. With one computer it is 20 in all, as before. When there are more, also when two computers come together that each had their own, these go first: `phone`, `manager`, `asked`, `person`,
-of each the oldest. One that is pushed out counts as taken away. So a note of the person goes only when there are more than 20 of theirs.
+of each the oldest. One that is pushed out does not come back when there is room again. So a note of the person goes only when there are more than 20 of theirs.
+
+**One that made room was taken away by nobody.** It is told as `v: null` with `room`, the `by` it had there. The person may have written the same words on a computer that this one had not heard of, or heard of
+too late: whoever has the note from a greater `by` than `room` keeps it, with the `n` of the one that is gone, and tells it back; with the same `n` a note counts before one that is gone. One of the person goes without `room`, as nothing counts more.
+
+- **Only who still has the note does that.** To a computer where it is gone a lower `n` says nothing, whoever wrote it: an old document that the hub shows again brings no note back, and takes no mark `phone` off one.
+- **What somebody took away stays away.** `over` is the `n` under which the words were taken away before they were written again. It goes along with the note, and with `room` when that one is gone; a note with no higher `n` than `over` is not kept, also
+  on a computer that was off all the time.
+- With the same `n` one that was taken away counts before one that made room, of two that made room the one with the greater `room`, and the greater `over`.
+- **An older version** does not know `room` and `over`, and leaves them out when it tells a note on. For it every note that is gone was taken away. So the person's rule can still be lost while one of the computers has such a version.
 
 **No note gives a right.** What the manager may do is what is set on the computer it runs on. The app asks no note about that, and what an action needs is checked there as before. The manager is told which notes
 came from another computer, and that one that speaks of a right is no reason for it.

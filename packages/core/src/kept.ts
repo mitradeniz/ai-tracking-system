@@ -38,11 +38,17 @@ export interface NoteSaid {
   by: NoteBy;
 }
 
-/** "id": made from its words. "v": null when it was taken away. */
+/**
+ * "id": made from its words. "v": null when it was taken away. "room", then: nobody took it away, it made room for others,
+ * and this is who had said it as far as that computer knew. "over": the number under which somebody did take these words
+ * away before; what has no higher one is gone, whoever said it.
+ */
 export interface NoteMark {
   id: string;
   n: number;
   v: NoteSaid | null;
+  room?: NoteBy;
+  over?: number;
 }
 
 /** What the manager left for the person about a task. */
@@ -79,6 +85,9 @@ const NoteSchema = z.object({
   id: z.string().regex(/^[0-9a-f]{32}$/),
   n: number,
   v: z.object({ text: z.string().min(1).max(MOST_NOTE_TEXT), at: time, by: z.enum(NOTE_BY) }).nullable(),
+  // One that cannot be read says nothing: the note was taken away then, as for a version that does not know of it.
+  room: z.enum(NOTE_BY).optional().catch(undefined),
+  over: number.optional().catch(undefined),
 });
 const LeftSchema = z.object({
   task: z.string().max(80).regex(ID_PATTERN),
@@ -99,13 +108,17 @@ export function readKept(value: unknown, now = Date.now()): Kept | undefined {
   const soon = (at: string) => Date.parse(at) <= now + DAY_MS;
   const project = ProjectSchema.safeParse(all.project);
   return {
-    notes: each(all.notes, MOST_NOTE_MARKS, NoteSchema).filter((m) => !m.v || soon(m.v.at)),
+    notes: each(all.notes, MOST_NOTE_MARKS, NoteSchema)
+      .filter((m) => !m.v || soon(m.v.at))
+      .map(({ id, n, v, room, over }) => ({ id, n, v, ...(!v && room && { room }), ...((v || room) && over !== undefined && over < n && { over }) })),
     left: each(all.left, MOST_LEFT, LeftSchema).filter((m) => soon(m.v.at)),
     ...(project.success && soon(project.data.at) && { project: project.data }),
   };
 }
 
-const rank = (v: NoteSaid): number => NOTE_BY.indexOf(v.by);
+const rank = (v: Pick<NoteSaid, "by">): number => NOTE_BY.indexOf(v.by);
+/** Up to this number the words were taken away by somebody, not only to make room. */
+export const goneUpTo = (m: Omit<NoteMark, "id">): number => (m.v || m.room ? (m.over ?? 0) : m.n);
 /** Of two by the same: the earlier one, and of the same moment (they may differ in capitals) the same one on every computer. */
 const before = (a: NoteSaid, b: NoteSaid): boolean => (a.at === b.at ? a.text < b.text : a.at < b.at);
 
@@ -114,11 +127,28 @@ const before = (a: NoteSaid, b: NoteSaid): boolean => (a.at === b.at ? a.text < 
  * counts. But who said the note is not lowered by somebody who had not heard of it: the one that counts more stays, with
  * the higher number, and with the same number every computer picks that one. So both come to the same: at once, or, when
  * the one that was told keeps its own higher number, as soon as it hears back what the other one made of the two.
+ *
+ * The same for one that made room elsewhere: whoever has it from somebody who counts more keeps it, with the higher number,
+ * and tells it back. Only who still has the note does that. A lower number never changes anything: the hub can show an old
+ * document again, and that must neither bring a note back nor take the mark of a phone off one.
  */
 export function noteThatCounts(said: NoteMark, known: NoteMark | undefined): NoteMark {
   if (!known) return said;
   if (said.n < known.n) return known;
-  if (!said.v) return said.n > known.n ? said : known;
+  const now = ofTwo(said, known);
+  if (!now.v && !now.room) return now;
+  // Known to be taken away before: that goes along, for a computer that was off since.
+  const over = Math.min(Math.max(goneUpTo(said), goneUpTo(known)), now.n - 1);
+  return over === (now.over ?? 0) ? now : { ...now, over };
+}
+
+/** Of two with the number of "said" not the lower one. */
+function ofTwo(said: NoteMark, known: NoteMark): NoteMark {
+  if (!said.v) {
+    if (said.n > known.n) return said.room && known.v && known.n > goneUpTo(said) && rank(known.v) > rank({ by: said.room }) ? { ...known, n: said.n } : said;
+    if (known.v || !known.room) return known;
+    return !said.room || rank({ by: said.room }) > rank({ by: known.room }) ? said : known;
+  }
   if (!known.v) return said;
   const more = rank(said.v) - rank(known.v);
   if (said.n === known.n) return more > 0 || (more === 0 && before(said.v, known.v)) ? said : known;
