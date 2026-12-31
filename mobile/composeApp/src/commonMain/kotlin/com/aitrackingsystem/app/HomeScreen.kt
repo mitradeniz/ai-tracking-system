@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,11 +24,15 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Away
@@ -54,19 +60,9 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
     Scrolling(gap = 14, center = asks.isEmpty() && requests.isEmpty()) {
         val stop = @Composable { m: Modifier -> StopPill(m) { desk.stop(state.projects.map { it.id }) } }
         val stops = state.projects.any { state.reaches(it.id) }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open)) { desk.go(Place.Computers) }.heightIn(min = 48.dp),
-                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-            ) {
-                Dot(if (state.away != null) Look.current.colors.bad else if (state.link == Link.Live) Look.current.colors.ringDone else Look.current.colors.soft)
-                Small(statusText(state), Modifier.weight(1f, fill = false))
-                Icon(Icons.Right, null, Modifier.size(14.dp), tint = Look.current.colors.soft)
-            }
-            if (stops && wide) stop(Modifier)
-            if (desk.phone.vault != null) IconButton(Icons.Key, stringResource(Res.string.vault)) { desk.go(Place.Vault) }
-            IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
-        }
+        // Beside the computer's name only where there is room for both: on a phone it left the name a few letters a line.
+        val beside = wide && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= ROOM_FOR_STOP
+        TopRow(state, desk.phone.vault != null, if (stops && beside) stop else null, desk.go)
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
         val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.wanted?.size ?: 0))
@@ -83,7 +79,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
             Text(line, color = Look.current.colors.soft, fontSize = 14.sp, textAlign = TextAlign.Center)
         }
         // Before the cards: it is not looked for when it is needed.
-        if (stops && !wide) stop(Modifier.fillMaxWidth())
+        if (stops && !beside) stop(Modifier.fillMaxWidth())
         state.away?.let { AwayPanel(it, state, desk) }
         desk.phone.vault?.let { VaultNotice(it) { desk.go(Place.Vault) } }
         ask()
@@ -92,6 +88,36 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         for ((p, w) in asks) key(p.id, w.id) { WaitingCard(p, w, state, desk) }
     }
 }
+
+/** Which computer it is and how it is, a line each, and the buttons, that keep their size. In large type the lines have a row of their own. */
+@Composable
+internal fun TopRow(state: UiState, vault: Boolean, stop: (@Composable (Modifier) -> Unit)?, go: (Place) -> Unit) = Column(Modifier.fillMaxWidth()) {
+    val c = Look.current.colors
+    val computer = @Composable { m: Modifier ->
+        Row(
+            m.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open)) { go(Place.Computers) }.heightIn(min = 48.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            Dot(if (state.away != null) c.bad else if (state.link == Link.Live) c.ringDone else c.soft)
+            Column(Modifier.weight(1f, fill = false)) {
+                val (name, how) = statusText(state)
+                name?.let { Text(it, color = c.text, fontSize = 13.sp, lineHeight = 1.3.em, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                // The time at its end is what it is read for: rather smaller than cut.
+                Text(how, color = c.soft, fontSize = 13.sp, lineHeight = 1.3.em, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 13.sp))
+            }
+            Icon(Icons.Right, null, Modifier.size(14.dp), tint = c.soft)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (wide) computer(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+        stop?.invoke(Modifier)
+        if (vault) IconButton(Icons.Key, stringResource(Res.string.vault)) { go(Place.Vault) }
+        IconButton(Icons.Settings, stringResource(Res.string.settings)) { go(Place.Settings) }
+    }
+    if (!wide) computer(Modifier.fillMaxWidth())
+}
+
+private val ROOM_FOR_STOP = 480.dp
 
 /** It asks before it does it. */
 @Composable
@@ -132,17 +158,16 @@ private fun headline(state: UiState, ring: List<RingPart>, you: Int, requests: I
     }
 }
 
-/** "Mac mini, live", or when it was last seen. */
+/** The computer's name and "Live", or when it was last seen. No name while it is not known which one answers. */
 @Composable
-fun statusText(state: UiState): String {
+internal fun statusText(state: UiState): Pair<String?, String> {
     val names = state.projects.mapNotNull { it.computerName }.distinct().ifEmpty { state.computers.take(1).map { it.name } }
     val name = names.joinToString(", ").ifEmpty { stringResource(Res.string.status_computer) }
     val seen = state.seen
     return when {
-        state.away != null && seen != null -> stringResource(Res.string.status_seen, name, clockText(seen))
-        state.away != null -> stringResource(Res.string.status_never, name)
-        state.link == Link.Connecting -> stringResource(Res.string.status_connecting)
-        else -> stringResource(Res.string.status_live, name)
+        state.away != null -> name to if (seen != null) stringResource(Res.string.status_seen, clockText(seen)) else stringResource(Res.string.status_never)
+        state.link == Link.Connecting -> null to stringResource(Res.string.status_connecting)
+        else -> name to stringResource(Res.string.status_live)
     }
 }
 

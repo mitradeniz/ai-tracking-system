@@ -72,6 +72,12 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <!-- Over the app in which the person typed a password, when they want it kept. -->
+        <activity
+            android:name=".KeepActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <receiver
             android:name=".Woken"
             android:exported="false">

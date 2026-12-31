@@ -20,7 +20,7 @@ import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } 
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, windowTitle, type ShownWindow, type WindowQuestion } from "./terminal.ts";
-import { tidy, tidyMac, type Placed as WindowPlace, type TidyMac } from "./tidy.ts";
+import { reorder, tidy, tidyMac, type Place, type TidyMac } from "./tidy.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -248,6 +248,12 @@ export class ComputerFull extends HttpError {
     super(409, `As many chats work on this computer as may at once (${n}, over all projects).`);
   }
 }
+/** What was to begin by itself was taken meanwhile: the chat it is for reported on it, or another computer. No fault of the chat. */
+export class TakenMeanwhile extends HttpError {
+  constructor(task: string) {
+    super(409, `${task} was taken before it was sent, so it is not sent again.`);
+  }
+}
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -444,6 +450,15 @@ interface StartOptions {
   why?: PlaceWhy;
 }
 
+/** What putting the Terminal windows in order did. */
+export interface Tidied {
+  arranged: number;
+  /** Left as they are: in the Dock, on a full screen of their own, or as high as the screen. */
+  kept: number;
+  /** Of those arranged: on another desktop, where macOS lets nobody change which is in front. */
+  elsewhere: number;
+}
+
 export interface PlanInfo {
   questions: number;
   trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string };
@@ -631,6 +646,8 @@ export class RunManager extends EventEmitter {
   private limitTimers = new Map<string, NodeJS.Timeout>();
   /** When each CLI's current 5-hour window started: its first run after the last reset. */
   private windows = new Map<string, number>();
+  /** Until when each CLI waited for its last limit, over now: a window may still show the notice of it. */
+  private resets = new Map<string, number>();
   /** The last limit each CLI hit, to tell a short rate limit from a plan's limit when it comes back. */
   private lastLimit = new Map<string, { basis: UsageLimit["basis"]; at: number }>();
 
@@ -641,9 +658,9 @@ export class RunManager extends EventEmitter {
   ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
   /** Where windows stand and are put (tests: a stand-in). */
   tidyMac: TidyMac = tidyMac();
-  /** Where windows were put the last time, by their id. */
-  private windowPlaces = new Map<number, WindowPlace>();
-  private tidying: Promise<{ arranged: number; kept: number }> | undefined;
+  /** Where each project's windows were put the last time: they go there again. */
+  private tidyPlaces = new Map<string, Place>();
+  private tidying: Promise<Tidied> | undefined;
   /** Whether macOS lets the app control the terminal app. Only where a person uses the app: macOS asks them (StartOptions.asksMac). */
   control: TerminalControl | null = null;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
@@ -836,9 +853,10 @@ export class RunManager extends EventEmitter {
     await this.managerUser.takeBack().catch((e) => this.emit("warning", e));
     // Limits that were running out when the app quit: wait for the rest, or go on now.
     try {
-      const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number> };
+      const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number>; resets?: Record<string, number> };
       const list = Array.isArray(saved) ? saved : (saved.limits ?? []);
       if (!Array.isArray(saved)) for (const [id, at] of Object.entries(saved.windows ?? {})) if (Number.isFinite(at)) this.windows.set(id, at);
+      if (!Array.isArray(saved)) for (const [id, at] of Object.entries(saved.resets ?? {})) if (Number.isFinite(at)) this.resets.set(id, at);
       for (const l of list) if (l && typeof l.id === "string" && Number.isFinite(l.until)) this.setLimit({ ...l, basis: l.basis ?? "message" }, false);
     } catch {
       // No limits.
@@ -1690,7 +1708,7 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, began, retried: options.retried, extra, stops, told, room }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, began, retried: options.retried, extra, stops, told, room, free: options.auto === true && view.status === "ready" }),
     );
     await this.began(key, taskId);
     return started;
@@ -1869,6 +1887,8 @@ export class RunManager extends EventEmitter {
     told?: () => Promise<void>;
     /** Only while there is room on this computer (see `ComputerFull`). */
     room?: boolean;
+    /** It begins by itself, as nobody had it: only while that is so (see `TakenMeanwhile`). */
+    free?: boolean;
   }): Promise<RunSummary> {
     const { key, task, agent, runner, prompt, resume, kind, auto, sessionPrompt } = input;
     // Once the session is known: the prompt it read, and the conversation this task has.
@@ -2031,6 +2051,8 @@ export class RunManager extends EventEmitter {
     // the next start finds the run and the task waits for the person (see init).
     await this.persistActive();
     try {
+      // To get here took a while, more on a busy computer. What a chat reported meanwhile stands, such as a question.
+      if (input.free && this.manager.context(key).board.byId.get(task)?.status !== "ready") throw new TakenMeanwhile(task);
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
       } else {
@@ -2774,10 +2796,12 @@ export class RunManager extends EventEmitter {
     const runner = this.store.chat(w.key, w.agent);
     const id = limitKeyOf(runner);
     const name = PROVIDER_INFO.claude.name;
-    const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id) });
+    // The reset it names, without the minute that is waited on top.
+    const last = w.limitUntil ?? w.limitPast ?? this.limits.get(id)?.until ?? this.resets.get(id);
+    const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id), ...(last !== undefined && { past: last - 60_000 }) });
     if (!hit) return;
-    // The notice of a limit it has gone on past, drawn again as the screen changes: nothing new.
-    if (w.limitPast === hit.until) return;
+    // The notice of a limit it has gone on past, or whose reset has come, drawn again as the screen changes: nothing new.
+    if (hit.over || w.limitPast === hit.until) return;
     this.setBusy(w, false);
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
@@ -3108,32 +3132,48 @@ export class RunManager extends EventEmitter {
   }
 
   /**
-   * Puts the open Terminal windows of the chats in order, of all projects: at the corner each is nearest to, one behind
-   * the other with every title bar in sight. Nothing is typed, no window comes to the front, and those the app did not
-   * open stay. "kept": those in the Dock, on a full screen of their own, or too big to be moved.
+   * Puts the open Terminal windows of the chats in order: each project's stand together, the one whose task began last in
+   * front. Nothing is typed, Terminal does not come to the front, and those the app did not open stay, also in the
+   * order from front to back.
    */
-  tidyWindows(): Promise<{ arranged: number; kept: number }> {
+  tidyWindows(): Promise<Tidied> {
     this.tidying ??= this.tidyNow().finally(() => (this.tidying = undefined));
     return this.tidying;
   }
 
-  private async tidyNow(): Promise<{ arranged: number; kept: number }> {
+  /** When the task a window works on now began; the window's own opening when that is not known. */
+  private windowSince(w: LiveWindow): number {
+    let began: string | undefined;
+    try {
+      began = this.manager.context(w.key).board.byId.get(w.task)?.runtime.startedAt;
+    } catch {
+      // The project's file cannot be read now.
+    }
+    return Date.parse(began ?? "") || Date.parse(w.openedAt) || 0;
+  }
+
+  private async tidyNow(): Promise<Tidied> {
     const app = "Terminal";
     const ours = this.terminals.list().filter((w) => !w.closing && (w.app ?? terminalAppName(this.store.chat(w.key, w.agent).terminalApp)) === app);
-    const ttys = [...new Set((await Promise.all(ours.map((w) => this.ttyOfWindow(w)))).filter((t): t is string => t !== null))];
-    if (!ttys.length) return { arranged: 0, kept: 0 };
+    const on = new Map<string, { project: string; since: number }>();
+    const ttys = await Promise.all(ours.map((w) => this.ttyOfWindow(w)));
+    ours.forEach((w, i) => ttys[i] && on.set(ttys[i], { project: w.key, since: this.windowSince(w) }));
+    if (!on.size) return { arranged: 0, kept: 0, elsewhere: 0 };
     const work = async () => {
       // Long enough for the person to answer macOS's question the first time; otherwise Terminal has to answer soon.
-      const { windows, screens, title } = await this.tidyMac.read(ttys, this.control?.note(app) ? 90_000 : 10_000);
-      const free = windows.filter((w) => !w.inDock);
-      const before = (id: number, x: number, y: number) => {
-        const p = this.windowPlaces.get(id);
-        return p && p.x === x && p.y === y ? { corner: p.corner } : {};
-      };
-      const placed = tidy(free.map((w) => ({ ...w, ...before(w.id, w.x, w.y) })), screens, title);
-      this.windowPlaces = new Map(placed.map((p) => [p.id, p]));
-      const arranged = placed.length ? await this.tidyMac.move(placed) : 0;
-      return { arranged, kept: windows.length - placed.length };
+      const { windows, screens, title } = await this.tidyMac.read([...on.keys()], this.control?.note(app) ? 90_000 : 10_000);
+      const free = windows.flatMap((w) => {
+        // The person may have put two chats into the tabs of one window: the later one counts.
+        const chat = w.ttys.flatMap((t) => on.get(t) ?? []).sort((a, b) => b.since - a.since)[0];
+        return w.inDock || !chat ? [] : [{ ...w, ...chat }];
+      });
+      const { placed, places } = tidy(free, screens, title, this.manager.names().map((p) => p.key), this.tidyPlaces);
+      this.tidyPlaces = places;
+      const seen = new Map(free.filter((w) => w.shown).map((w) => [w.id, w.at]));
+      const front = placed.map((p) => p.id).filter((id) => seen.has(id)).reverse();
+      const arranged = placed.length ? await this.tidyMac.move(placed, reorder(front, seen)) : 0;
+      // macOS does not change the order from front to back on a desktop that is not seen.
+      return { arranged, kept: windows.length - placed.length, elsewhere: placed.length - front.length };
     };
     try {
       return await (this.control ? this.control.during(app, work) : work());
@@ -3774,13 +3814,15 @@ export class RunManager extends EventEmitter {
         });
         if (!next) continue;
         taken.add(next);
+        // The board above is from before the others were started.
+        if (this.manager.context(key).board.byId.get(next)?.status !== "ready") continue;
         try {
           await this.start(key, next, agent, { auto: true });
           started.push(next);
         } catch (e) {
           if (this.stops.get(key) !== stops || e instanceof ComputerFull) break;
           // It waits for the hub now, and its card says so: that is no fault of the chat.
-          if (this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
+          if (!(e instanceof TakenMeanwhile) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
           this.emit("runners", { key });
         }
       }
@@ -3907,7 +3949,7 @@ export class RunManager extends EventEmitter {
       } catch (e) {
         if (this.stops.get(key) !== stops || e instanceof ComputerFull) return;
         tried.add(next.chat);
-        if (!(e instanceof NotNow) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${next.chat}`, (e as Error).message);
+        if (!(e instanceof NotNow || e instanceof TakenMeanwhile) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${next.chat}`, (e as Error).message);
         this.emit("runners", { key });
       }
     }
@@ -4292,7 +4334,7 @@ export class RunManager extends EventEmitter {
       // Not what Claude Code starts by itself: going on when a usage limit resets, the note that a
       // background command ended (it comes as a tag), a slash command.
       const typed = signal.message?.trim() ?? "";
-      const byItself = !typed || /^[/<]|^caveat:/i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
+      const byItself = !typed || /^[/<]|^caveat:|^your \S* ?usage limit has reset\./i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
       if (w && !byItself && !this.trackerTyped(w, typed)) {
         if (handsToManager(typed)) await this.handBack(key, task, "chat");
         // Only "ne durumda?": it stays the manager's once the chat answered.
@@ -4485,8 +4527,10 @@ export class RunManager extends EventEmitter {
   /** The limit has reset: every task parked by it goes on with its chat, then automatic dispatch resumes. */
   private async limitEnded(id: string): Promise<void> {
     this.limitTimers.delete(id);
-    if (this.closed || !this.limits.has(id)) return;
+    const limit = this.limits.get(id);
+    if (this.closed || !limit) return;
     this.limits.delete(id);
+    this.resets.set(id, limit.until);
     // A new window starts with the next run.
     this.windows.delete(id);
     await this.persistLimits();
@@ -4541,6 +4585,7 @@ export class RunManager extends EventEmitter {
     const limit = this.limits.get(id);
     if (!limit || limit.until !== until) return;
     this.limits.delete(id);
+    this.resets.set(id, until);
     this.windowsPastLimit(id);
     const timer = this.limitTimers.get(id);
     if (timer) clearTimeout(timer);
@@ -4562,7 +4607,7 @@ export class RunManager extends EventEmitter {
 
   private async persistLimits(): Promise<void> {
     try {
-      const data = { limits: [...this.limits.values()], windows: Object.fromEntries(this.windows) };
+      const data = { limits: [...this.limits.values()], windows: Object.fromEntries(this.windows), resets: Object.fromEntries(this.resets) };
       await writeFile(this.limitsFile, JSON.stringify(data, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     } catch {
       // Best effort.

@@ -98,4 +98,53 @@ describe("usage limits", () => {
     expect(nextClockTime(9, 0, null, "Asia/Tokyo", NOW)).toBe(Date.UTC(2026, 10, 15, 0, 0, 0));
     expect(nextClockTime(9, 0, null, "Not/AZone", NOW)).toBeGreaterThan(NOW);
   });
+
+  describe("around the reset itself", () => {
+    // 31 December 2026, 17:40 in Istanbul: the limit is over.
+    const RESET = Date.UTC(2026, 11, 31, 14, 40, 0);
+    const DAY = 24 * 3_600_000;
+    const notice = "Usage limit reached · limit resets 5:40pm (Europe/Istanbul)";
+    const wait = (text: string, at: number, ctx = {}) => usageLimit(text, at, { provider: "claude", ...ctx })!;
+
+    it("does not take the time that just came for tomorrow's", () => {
+      // Seconds before it, at it, and in the minute after: the same time to go on as when it was hit.
+      for (const s of [-448, -30, -10, -1, 0, 1, 59]) expect(wait(notice, RESET + s * 1000), `${s} s`).toEqual({ until: RESET + 60_000, known: true, basis: "message", message: notice });
+      // Some minutes later: over. A CLI that still refuses is asked again soon.
+      for (const m of [1, 2, 5, 9]) expect(wait(notice, RESET + m * 60_000), `${m} min`).toMatchObject({ until: RESET + (m + 2) * 60_000, over: true });
+      // With a weekday, a date or a whole time in the message it is the same.
+      for (const text of ["Weekly limit reached · resets Thu 5:40pm (Europe/Istanbul)", `Claude AI usage limit reached|${RESET / 1000}`, "Usage limit reached, resets at 2026-12-31T14:40:00Z"]) {
+        expect(wait(text, RESET + 1000).until, text).toBe(RESET + 60_000);
+        expect(wait(text, RESET + 3 * 60_000), text).toMatchObject({ until: RESET + 5 * 60_000, over: true });
+      }
+      const newYear = new Date(2027, 0, 1).getTime();
+      expect(wait("Usage limit reached, resets on Jan 1", newYear + 1000).until).toBe(newYear + 60_000);
+      expect(usageLimit("You've hit your usage limit.", RESET + 1000, { provider: "codex", recorded: RESET })).toMatchObject({ until: RESET + 60_000, basis: "codex" });
+      // Also when midnight is between the two.
+      expect(wait("Usage limit reached · limit resets 11:58pm (UTC)", Date.UTC(2027, 0, 1, 0, 1))).toMatchObject({ until: Date.UTC(2027, 0, 1, 0, 3), over: true });
+    });
+
+    it("knows the notice of a limit that is over, long after, by the reset that was waited for", () => {
+      for (const h of [0.5, 3, 18]) {
+        const now = RESET + h * 3_600_000;
+        expect(wait(notice, now, { past: RESET }), `${h} h`).toMatchObject({ over: true });
+        // Nobody waited for it here: the next time the clock shows it.
+        expect(wait(notice, now), `${h} h`).toEqual({ until: RESET + DAY + 60_000, known: true, basis: "message", message: notice });
+      }
+      expect(wait("Weekly limit reached · resets Thu 5:40pm (Europe/Istanbul)", RESET + 3_600_000, { past: RESET })).toMatchObject({ over: true });
+    });
+
+    it("still reads a new limit, a weekly one, and a time that is tomorrow", () => {
+      const evening = RESET + 5 * 3_600_000;
+      for (const past of [undefined, RESET]) {
+        expect(wait("You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)", evening, { past })).toMatchObject({ until: Date.UTC(2027, 0, 1, 0, 31) });
+        expect(wait("Usage limit reached · limit resets 10:40pm (Europe/Istanbul)", RESET + 60 * 60_000, { past })).toMatchObject({ until: RESET + 5 * 3_600_000 + 60_000 });
+        expect(wait("Weekly limit reached · resets Mon 9:30am (UTC)", evening, { past })).toMatchObject({ until: Date.UTC(2027, 0, 4, 9, 31) });
+        for (const w of [wait("Weekly limit reached · resets Mon 9:30am (UTC)", evening, { past }), wait(notice, RESET - 3_600_000, { past })]) expect(w.over).toBeUndefined();
+      }
+      // The next day at the same time: a limit of its own.
+      expect(wait(notice, RESET + 20 * 3_600_000, { past: RESET })).toEqual({ until: RESET + DAY + 60_000, known: true, basis: "message", message: notice });
+      // Midnight of a daily quota is the next one, also just after midnight.
+      expect(usageLimit("Quota exceeded: you have exhausted your daily quota", Date.UTC(2026, 10, 15, 8, 1), { provider: "gemini" })).toMatchObject({ until: Date.UTC(2026, 10, 16, 8, 1) });
+    });
+  });
 });

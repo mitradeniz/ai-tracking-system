@@ -2074,10 +2074,10 @@ class VaultModelTest {
     }
 
     @Test
-    fun aFormOfTheBrowserGetsThePasswordOfExactlyItsAddress() = runBlocking {
+    fun aFormOfTheBrowserGetsThePasswordOfItsSite() = runBlocking {
         val (a, s) = withService()
         val shop = a.site("Shop", "https://shop.example.com/login", code = true)
-        val alike = listOf("https://www.shop.example.com", "https://shop.example.com.evil.example", "https://shop.example.com:8443", "http://shop.example.com", "https://me@shop.example.com", "https://example.com").mapIndexed { i, x -> a.site("Alike $i", x) }
+        val alike = listOf("https://shop-example.com", "https://shop.example.com.evil.example", "https://shop.example.com:8443", "http://shop.example.com", "https://me@shop.example.com", "https://example.com.tr").mapIndexed { i, x -> a.site("Alike $i", x) }
         val ask = s.form()
         val q = a.browses(s, ask)
         assertEquals("shop.example.com" to codeOfHash(Sha256.digest(ask.encodeToByteArray())).take(4), q.host to q.code)
@@ -2109,10 +2109,15 @@ class VaultModelTest {
         assertFalse(codes.secret in "$sent")
         for (text in a.files.map.values + hub.sent) for (word in listOf(shopPassword, codes.secret, "shop.example.com")) assertFalse(word in text)
         // An item without one sends none.
-        val plain = a.site("Plain", "https://plain.example.com")
-        val third = a.browses(s, s.form("plain.example.com"))
+        val plain = a.site("Plain", "https://plain.example.org")
+        val third = a.browses(s, s.form("plain.example.org"))
         assertFalse(a.model.fillForm(third.req, plain.item, plain.ver, true))
         assertEquals(2, s.filled.size)
+        // On another address of the same site it is found too.
+        val login = a.browses(s, s.form("login.example.com"))
+        assertEquals(listOf("Shop" to "shop.example.com"), a.view.items.isFor(login.place, true).map { it.text.title to it.text.near(login.place) })
+        assertTrue(a.model.fillForm(login.req, shop.item, shop.ver, false), "${a.view}")
+        assertEquals("login.example.com", a.asked.last().where)
     }
 
     @Test
@@ -2221,9 +2226,9 @@ class VaultModelTest {
         assertTrue(a.model.reveal(e.item, e.ver, SecretKind.Password))
         assertEquals("made-up-new-1", a.view.shown!!.secret.secret)
 
-        // Over an item: only of exactly this address, with the account that was typed, and the password before it stays beside it.
-        val other = a.site("Other", "https://www.shop.example.com")
-        val again = a.offers(s, s.offer(a.kid, "changed@example.com", "made-up-new-2"))
+        // Over an item: only of this site, with the account that was typed, and the password before it stays beside it.
+        val other = a.site("Other", "https://www.shop.example.org")
+        val again = a.offers(s, s.offer(a.kid, "changed@example.com", "made-up-new-2", host = "login.example.com"))
         assertTrue(a.model.openOffer(again.req))
         assertFalse(a.model.keepOffer(again.req, "", other.item to other.ver))
         assertEquals(emptyList(), s.saved.drop(1))
@@ -2231,6 +2236,7 @@ class VaultModelTest {
         assertEquals(listOf(VaultStep.Keep, VaultStep.Save), a.took { assertTrue(a.model.keepOffer(again.req, "", e.item to e.ver), "${a.view}") })
         val changed = a.entry("Shop")
         assertEquals(e.item to "changed@example.com", changed.item to changed.text.account)
+        assertEquals(listOf("https://shop.example.com"), changed.text.sites, "the page's own address is found by the site")
         assertTrue(a.model.reveal(changed.item, changed.ver, SecretKind.Password))
         assertEquals("made-up-new-2" to listOf("made-up-new-1"), a.view.shown!!.secret.let { it.secret to it.old.map { x -> x.secret } })
         for (text in a.files.map.values + hub.sent) for (word in listOf("made-up-new", "changed@example.com")) assertFalse(word in text)
@@ -2367,7 +2373,7 @@ class VaultModelTest {
         assertFalse(SECRET in a.view.toString())
         assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, here, false)!!.password) })
         // The engine itself looks at the place, whatever the screen offered: nobody is asked.
-        for (no in listOf(FillPlace.Site("www.shop.example.com", here.app), FillPlace.App("com.example.shop", emptySet()))) {
+        for (no in listOf(FillPlace.Site("shop.example.com.evil.example", here.app), FillPlace.App("com.example.shop", emptySet()))) {
             assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, no, true)) })
             assertEquals(Say.VaultChanged, a.view.problem)
         }
@@ -2383,6 +2389,53 @@ class VaultModelTest {
         assertNull(a.model.fill(e.item, ver, here, true))
         // Only what is for it is offered, and never the trial.
         assertEquals(listOf("Shop 2"), a.view.items.isFor(here, true).map { it.text.title })
+    }
+
+    /** What was typed on the phone: as a new item, or in the one that is there; only for its place, and only with the vault open. */
+    @Test
+    fun whatWasTypedIsKeptByThePersonOnly() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val page = FillPlace.Site("login.example.org", "com.android.chrome")
+        val typed = Typed(page, "me@example.com", "made-up-typed-1")
+        a.model.lock()
+        assertNull(a.model.keep(typed, typed.account, "Shop"))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        assertTrue(a.model.unlock())
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        val before = a.view.items.size
+        assertNull(a.model.keep(typed, typed.account, "Shop"))
+        assertEquals(before, a.view.items.size)
+        a.answer = {}
+        assertEquals(listOf(VaultStep.Save), a.took { assertEquals(KeptAs.New, a.model.keep(typed, typed.account, "")) })
+        val e = a.entry("login.example.org")
+        assertEquals("me@example.com" to listOf("https://login.example.org"), e.text.account to e.text.sites)
+
+        // The same once more: it is opened to look, and nothing is written.
+        val again = Typed(FillPlace.Site("www.example.org", page.app), "", "made-up-typed-1")
+        assertEquals(listOf(VaultStep.Keep), a.took { assertEquals(KeptAs.Same, a.model.keep(again, "", "", e.item to e.ver)) })
+        assertEquals(e.ver, a.entry("login.example.org").ver)
+        // Another one: the one before stays beside it, and so do its addresses and its account.
+        val other = Typed(again.place, "", "made-up-typed-2")
+        assertEquals(listOf(VaultStep.Keep, VaultStep.Save), a.took { assertEquals(KeptAs.Changed, a.model.keep(other, "", "", e.item to e.ver)) })
+        val changed = a.entry("login.example.org")
+        assertEquals(e.text.sites to e.text.account, changed.text.sites to changed.text.account)
+        assertTrue(a.model.reveal(changed.item, changed.ver, SecretKind.Password))
+        assertEquals("made-up-typed-2" to listOf("made-up-typed-1"), a.view.shown!!.secret.let { it.secret to it.old.map { x -> x.secret } })
+        a.model.hideShown()
+        // Not over an item of another site, nor over a version that does not count any more.
+        val evil = Typed(FillPlace.Site("login.example.org.evil.example", page.app), "", "made-up-typed-3")
+        for ((t, ver) in listOf(evil to changed.ver, other to e.ver)) {
+            assertNull(a.model.keep(t, "", "", e.item to ver))
+            assertEquals(Say.VaultChanged, a.view.problem)
+        }
+
+        // An app by the key it is signed with now.
+        val ids = listOf("B", "A").map { "android://${it.repeat(85)}Q@com.example.shop" }
+        assertEquals(KeptAs.New, a.model.keep(Typed(FillPlace.App("com.example.shop", ids.toSet()), "me", "made-up-typed-4"), "me", "The shop's app"))
+        assertEquals(emptyList<String>() to listOf(ids[1]), a.entry("The shop's app").text.let { it.sites to it.apps })
+        for (text in a.files.map.values) assertFalse("made-up-typed" in text)
+        assertFalse("made-up-typed" in "${a.view}")
     }
 
     @Test

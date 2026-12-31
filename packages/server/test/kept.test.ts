@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_NOTES, type Kept } from "@aitrack/core";
 import { cleanKept, keptDoc, noteId, tellable } from "../src/cloud/kept.ts";
 import { KeptByManager } from "../src/runners/kept.ts";
@@ -60,26 +60,67 @@ describe("the manager's notes on two computers", () => {
     expect(one.list().filter((n) => n.text.startsWith("Docker"))).toEqual([{ text: "Docker here serves live sites: never restart it", at: expect.any(String), from: "person" }]);
   });
 
-  it("the mark of a phone goes along, and only the person's word in full takes it off, wherever that is", () => {
-    const [one, two] = [new KeptByManager(), new KeptByManager()];
-    one.add("Agent C writes the docs", "phone", false);
-    // The manager on the second one thinks of the same by itself, before it has heard of it.
-    two.add("Agent C writes the docs", "manager", false);
-    tell(one, two);
-    tell(two, one);
-    expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([true, true]);
-    expect(restart(two).list()[0]!.everyday).toBe(true);
-    expect(two.add("agent c writes the docs", "manager", false)).toBe(false);
-    expect(two.add("agent c writes the docs", "asked", false)).toBe(true);
-    tell(two, one);
-    expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([undefined, undefined]);
-    // The person's own is not made less by a message without the fingerprint on a computer that did not know of it.
-    one.add("No force push", "person");
-    two.add("No force push", "phone", false);
-    tell(two, one);
-    tell(one, two);
-    expect([one, two].map((k) => k.list().at(-1))).toEqual([expect.objectContaining({ from: "person" }), expect.objectContaining({ from: "person" })]);
-    expect([one, two].map((k) => k.list().at(-1)!.everyday)).toEqual([undefined, undefined]);
+  // A note's number is made from the clock, so it matters which computer wrote last. The clock stands still here and is
+  // set for each note: on a real one it was chance whether both wrote within the same millisecond.
+  describe("the same words, written on both before either has heard of the other's", () => {
+    const START = Date.parse("2026-12-31T10:00:00.000Z");
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: START }));
+    afterEach(() => void vi.useRealTimers());
+
+    /** The first one writes, and the second one so much later (or, below 0, earlier). */
+    const written = (first: () => void, second: () => void, later: number) => {
+      const now = Date.now() + 10_000;
+      vi.setSystemTime(now);
+      first();
+      vi.setSystemTime(now + later);
+      second();
+      vi.setSystemTime(now + 10_000);
+    };
+    /** Each tells the other once. Whether that changed anything. */
+    const round = (a: KeptByManager, b: KeptByManager) => [tell(a, b), tell(b, a)].some((news) => news.notes);
+
+    // Where the second one wrote later its number is the higher one: it hears what counts only when the first one, which
+    // put the two together, tells it on. The app does that by itself (cloud-kept.test.ts).
+    it.each([
+      ["at the same moment", 0, 1],
+      ["the second one 1 ms before", -1, 1],
+      ["the second one 5 s before", -5000, 1],
+      ["the second one 1 ms later", 1, 2],
+      ["the second one 5 s later", 5000, 2],
+    ])("%s: the mark of a phone goes along, and only the person's word in full takes it off, wherever that is", (_, later, rounds) => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      const agree = () => {
+        for (let i = 0; i < rounds; i += 1) round(one, two);
+        const all = [one, two].map((k) => JSON.stringify(keptDoc(k.tells(NONE))));
+        expect(all[1]).toBe(all[0]);
+        // And it stays so.
+        expect(round(one, two)).toBe(false);
+      };
+      // The manager on the second one thinks of the same by itself.
+      written(() => one.add("Agent C writes the docs", "phone", false), () => two.add("Agent C writes the docs", "manager", false), later);
+      agree();
+      expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([true, true]);
+      expect(restart(two).list()[0]!.everyday).toBe(true);
+      expect(two.add("agent c writes the docs", "manager", false)).toBe(false);
+      expect(two.add("agent c writes the docs", "asked", false)).toBe(true);
+      // It had heard of the note: once is enough, whatever the clock says.
+      tell(two, one);
+      expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([undefined, undefined]);
+      // The person's own is not made less by a message without the fingerprint on a computer that did not know of it.
+      written(() => one.add("No force push", "person"), () => two.add("No force push", "phone", false), later);
+      agree();
+      expect([one, two].map((k) => k.list().at(-1))).toEqual([expect.objectContaining({ from: "person" }), expect.objectContaining({ from: "person" })]);
+      expect([one, two].map((k) => k.list().at(-1)!.everyday)).toEqual([undefined, undefined]);
+    });
+
+    it("at the same moment, by the same, with other capitals: both keep the same ones", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add("agent C writes the docs", "person");
+      two.add("Agent C writes the docs", "person");
+      round(one, two);
+      expect([one, two].map(texts)).toEqual([["Agent C writes the docs"], ["Agent C writes the docs"]]);
+      expect(round(one, two)).toBe(false);
+    });
   });
 
   it("stays at 20 for the project on both, the same ones, and keeps those of one computer besides", () => {
@@ -110,6 +151,131 @@ describe("the manager's notes on two computers", () => {
     expect(full.add("One more", "manager", false)).toBe(false);
     expect(full.add("Mine", "person")).toBe(true);
     expect(texts(full)).not.toContain("Rule 0");
+  });
+
+  // The clock is set for each note: it was the later number of the manager's copy that took the person's along.
+  describe("a rule of the person, and the same words of the manager on another computer", () => {
+    const START = Date.parse("2026-12-31T10:00:00.000Z");
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: START }));
+    afterEach(() => void vi.useRealTimers());
+    const RULE = "No force push";
+    const at = (s: number) => void vi.setSystemTime(START + s * 1000);
+    const rules = (k: KeptByManager, n: number) => {
+      for (let i = 0; i < n; i += 1) k.add(`Rule ${i}`, "person");
+    };
+    /** All tell all, until nothing changes. */
+    const settle = (...all: KeptByManager[]) => {
+      for (let i = 0; i < 6; i += 1) if (!all.flatMap((a) => all.map((b) => a !== b && tell(a, b).notes)).includes(true)) break;
+      const docs = all.map((k) => JSON.stringify(keptDoc(k.tells(NONE))));
+      expect(new Set(docs).size).toBe(1);
+    };
+    const ofPerson = (k: KeptByManager) => k.list().filter((n) => n.from === "person").map((n) => n.text);
+
+    it("stays on both when they come together and there are too many", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      rules(one, MAX_NOTES - 1);
+      at(10);
+      one.add(RULE, "person");
+      at(15);
+      two.add(RULE, "manager", false);
+      at(20);
+      two.add("Node 24 is installed", "manager", false);
+      settle(one, two);
+      for (const k of [one, two]) {
+        expect(ofPerson(k)).toHaveLength(MAX_NOTES);
+        expect(ofPerson(k)).toContain(RULE);
+        expect(k.list()).toHaveLength(MAX_NOTES);
+      }
+    });
+
+    it("stays when the manager's was pushed out there before anybody heard of the other's", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      at(10);
+      two.add(RULE, "manager", false);
+      at(20);
+      for (let i = 0; i < MAX_NOTES; i += 1) two.add(`Fact ${i}`, "manager", false);
+      expect(texts(two)).not.toContain(RULE);
+      settle(one, restart(two));
+      expect(ofPerson(one)).toEqual([RULE]);
+      settle(one, two);
+      expect(ofPerson(two)).toEqual([RULE]);
+    });
+
+    const doc = (k: KeptByManager) => JSON.stringify(keptDoc(k.tells(NONE)));
+    const show = (said: string, to: KeptByManager) => to.take(cleanKept(JSON.parse(said) as Kept));
+    const facts = (k: KeptByManager, name: string) => {
+      for (let i = 0; i < MAX_NOTES; i += 1) k.add(`${name} ${i}`, "manager", false);
+    };
+
+    it("an old document that the hub shows again takes no mark of a phone off, and brings no note back", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      settle(one, two);
+      const old = doc(one);
+      at(10);
+      expect(two.drop(RULE)).toBe(true);
+      settle(one, two);
+      for (const k of [one, two]) expect([show(old, k).notes, texts(k)]).toEqual([false, []]);
+      // The same words again, from a phone without the fingerprint.
+      at(20);
+      two.add(RULE, "phone", false);
+      settle(one, two);
+      for (const k of [one, two]) expect([show(old, k).notes, k.list()[0]!.everyday]).toEqual([false, true]);
+      // Then it makes room: that is no reason to believe the old document either.
+      const marked = doc(two);
+      at(30);
+      facts(two, "Fact");
+      for (const said of [old, marked]) expect([show(said, two).notes, texts(two).includes(RULE)]).toEqual([false, false]);
+      settle(one, two);
+      for (const k of [one, two, restart(one), restart(two)]) for (const said of [old, marked]) expect([show(said, k).notes, texts(k).includes(RULE)]).toEqual([false, false]);
+    });
+
+    it("one that the person took away does not come back with a computer that was off, also when it made room later", () => {
+      const [one, two, off] = [new KeptByManager(), new KeptByManager(), new KeptByManager()];
+      off.add(RULE, "person");
+      settle(one, two, off);
+      at(10);
+      one.drop(RULE);
+      settle(one, two);
+      at(20);
+      two.add(RULE, "manager", false);
+      settle(one, two);
+      // The one that pushes it out was not the one that heard the person.
+      at(30);
+      const last = restart(one);
+      facts(last, "Fact");
+      settle(last, two, off);
+      for (const k of [last, two, off]) expect(texts(k)).not.toContain(RULE);
+      // But one that the person wrote after that does stay.
+      at(40);
+      off.add(RULE, "person");
+      settle(last, two, off);
+      for (const k of [last, two, off]) expect(ofPerson(k)).toEqual([RULE]);
+    });
+
+    it("goes together with a version that does not know of this: as before there, and nothing goes back and forth", () => {
+      const strip = (said: string) => JSON.stringify(JSON.parse(said), (key, x: unknown) => (key === "room" || key === "over" ? undefined : x));
+      const [one, older] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "person");
+      at(10);
+      older.add(RULE, "manager", false);
+      at(20);
+      facts(older, "Fact");
+      // It says no more than that the note is gone, and that is believed, as it was.
+      for (let i = 0; i < 3; i += 1) {
+        show(strip(doc(older)), one);
+        show(strip(doc(one)), older);
+      }
+      expect([one, older].map((k) => texts(k).includes(RULE))).toEqual([false, false]);
+      expect([show(strip(doc(older)), one).notes, show(strip(doc(one)), older).notes]).toEqual([false, false]);
+      // Its file has the numbers where they were, and a file from it is read.
+      const file = JSON.parse(JSON.stringify(older.file())) as { kept: { gone: Record<string, number>; room?: object } };
+      expect(file.kept.gone[noteId(RULE)]).toEqual(expect.any(Number));
+      expect(doc(restart(older))).toBe(doc(older));
+      delete file.kept.room;
+      expect(strip(doc(new KeptByManager(file)))).toBe(strip(doc(older)));
+    });
   });
 
   it("while the person has one computer: 20 in all, and the manager's do not go to one that comes later", () => {
@@ -171,6 +337,23 @@ describe("what was left for the person on two computers", () => {
     expect([one.leftThere("T-1", "e-1")?.message, two.leftThere("T-1", "e-1")]).toEqual(["Red or blue?", undefined]);
     last = "e-2";
     expect(keptDoc(two.tells(() => last))).toBeUndefined();
+  });
+
+  it("left on both in the same millisecond, in the same words: the mark of a phone stays on both", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-31T10:00:00.000Z") });
+    try {
+      for (const marked of [0, 1]) {
+        const both = [new KeptByManager(), new KeptByManager()] as const;
+        both.forEach((k, i) => k.leave("T-1", { event: "e-1", message: "Which colour?", ...(i === marked && { everyday: true }) }));
+        const event = () => "e-1";
+        tell(both[0], both[1], event);
+        tell(both[1], both[0], event);
+        expect(both.map((k) => k.tells(event).left[0]!.v.everyday)).toEqual([true, true]);
+        expect([tell(both[0], both[1], event), tell(both[1], both[0], event)]).toEqual([{ notes: false, left: false }, { notes: false, left: false }]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stays its own on the computer that left it, when the other one tells it back without the folder in it", () => {

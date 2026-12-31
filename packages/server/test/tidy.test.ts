@@ -1,119 +1,199 @@
 import { describe, expect, it } from "vitest";
-import { freeTitles, tidy, tidyMac, type Box, type Placed, type TidyWindow } from "../src/runners/tidy.ts";
+import { freeTitles, reorder, tidy, tidyMac, type Box, type Place, type TidyWindow } from "../src/runners/tidy.ts";
 
 const TITLE = 32;
 /** What the menu bar and the Dock leave of a screen. */
 const AREA: Box = { x: 0, y: 39, w: 2056, h: 1236 };
-const win = (id: number, x: number, y: number, w = 860, h = 499): TidyWindow => ({ id, x, y, w, h });
-const at = (placed: Placed[], windows: TidyWindow[]) =>
-  windows.flatMap((w) => {
-    const p = placed.find((q) => q.id === w.id);
-    return p ? [{ ...w, ...p }] : [];
-  });
+const SMALL: Box = { x: 0, y: 25, w: 1440, h: 800 };
+const win = (id: number, project: string, since: number, more: Partial<TidyWindow> = {}): TidyWindow => ({ id, project, since, x: (id * 97) % 900, y: 60 + ((id * 53) % 600), w: 860, h: 499, shown: true, ...more });
+/** "n" windows of each project; the later ones began later. */
+const many = (projects: string[], n: number, more: Partial<TidyWindow> = {}) => projects.flatMap((p, i) => Array.from({ length: n }, (_, k) => win(100 * (i + 1) + k, p, 1000 + k, more)));
 const inside = (b: Box, area: Box) => b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h;
-/** All windows are placed, on the screen, with a title bar that can be seen and clicked. */
-const good = (windows: TidyWindow[], areas = [AREA]) => {
-  const placed = tidy(windows, areas, TITLE);
-  const now = at(placed, windows);
+type Before = ReadonlyMap<string, Place>;
+
+/** The windows where they are put, front first: all of them, on a screen, the one that began last in front within its project. */
+const put = (windows: TidyWindow[], areas = [AREA], before?: Before) => {
+  const { placed, places } = tidy(windows, areas, TITLE, ["a", "b", "c", "d", "e", "f"], before);
+  const now = placed.map((p) => ({ ...windows.find((w) => w.id === p.id)!, ...p })).reverse();
   expect(now).toHaveLength(windows.length);
   for (const w of now) expect(areas.some((a) => inside(w, a)), JSON.stringify(w)).toBe(true);
-  expect(freeTitles(now, TITLE)).toBe(windows.length);
-  return placed;
+  for (const p of new Set(windows.map((w) => w.project))) {
+    const since = now.filter((w) => w.project === p && w.shown).map((w) => w.since);
+    expect(since).toEqual([...since].sort((a, b) => b - a));
+  }
+  return { now, places };
+};
+/** Besides, every title bar can be seen and clicked. */
+const good = (windows: TidyWindow[], areas = [AREA], before?: Before) => {
+  const result = put(windows, areas, before);
+  for (const shown of [true, false]) {
+    const those = result.now.filter((w) => w.shown === shown);
+    expect(freeTitles(those, TITLE)).toBe(those.length);
+  }
+  return result;
+};
+const places = (now: TidyWindow[]) => Object.fromEntries(now.map((w) => [w.id, [w.x, w.y]]));
+/** What a project's title bars take up. */
+const strip = (now: TidyWindow[], project: string) => {
+  const own = now.filter((w) => w.project === project);
+  return { x: Math.min(...own.map((w) => w.x)), y: Math.min(...own.map((w) => w.y)), below: Math.max(...own.map((w) => w.y + TITLE)) };
 };
 
 describe("where Terminal windows go", () => {
-  it("puts those at a corner one behind the other: the one in front lower, and further to the middle", () => {
-    // Front first. At the right the front one is to the left of those behind it, at the left to the right.
-    const placed = good([win(1, 1100, 200), win(2, 1150, 60), win(3, 1190, 90), win(4, 100, 60), win(5, 20, 100)]);
-    expect(placed).toEqual([
-      { id: 1, corner: "tr", x: 1196 - 48, y: 39 + 68 },
-      { id: 2, corner: "tr", x: 1196 - 24, y: 39 + 34 },
-      { id: 3, corner: "tr", x: 1196, y: 39 },
-      { id: 4, corner: "tl", x: 24, y: 39 + 34 },
-      { id: 5, corner: "tl", x: 0, y: 39 },
+  it("puts one project's windows one behind the other: the task that began last in front, lower and to the right", () => {
+    const { now } = good([win(1, "a", 300), win(2, "a", 100), win(3, "a", 200)]);
+    expect(now.map((w) => [w.id, w.x, w.y])).toEqual([
+      [1, 48, 39 + 68],
+      [3, 24, 39 + 34],
+      [2, 0, 39],
     ]);
   });
 
-  it("stands at the bottom at the lower corners, also with windows of different sizes", () => {
-    const windows = [win(1, 1000, 800, 900, 300), win(2, 1100, 700), win(3, 30, 700), win(4, 10, 760, 700, 400)];
-    const placed = good(windows);
-    expect(placed.map((p) => p.corner)).toEqual(["br", "br", "bl", "bl"]);
-    const now = at(placed, windows);
-    for (const side of ["br", "bl"]) expect(Math.max(...now.filter((w) => w.corner === side).map((w) => w.y + w.h))).toBe(39 + 1236);
+  it("gives up to four projects a corner each, in the order of the list of projects", () => {
+    const windows = many(["d", "c", "b", "a"], 3);
+    const { now } = good(windows);
+    const [right, low] = [2056 - 860 - 48, 39 + 1236 - 499 - 68];
+    expect(["a", "b", "c", "d"].map((p) => strip(now, p))).toEqual([
+      { x: 0, y: 39, below: 39 + 68 + TITLE },
+      { x: right, y: 39, below: 39 + 68 + TITLE },
+      { x: 0, y: low, below: low + 68 + TITLE },
+      { x: right, y: low, below: low + 68 + TITLE },
+    ]);
   });
 
-  it("puts a single window into its corner, and none anywhere without a screen or a window", () => {
-    expect(tidy([win(1, 500, 300)], [AREA], TITLE)).toEqual([{ id: 1, corner: "tl", x: 0, y: 39 }]);
-    expect(tidy([], [AREA], TITLE)).toEqual([]);
-    expect(tidy([win(1, 0, 0)], [], TITLE)).toEqual([]);
+  it("keeps more than four projects apart, also on a small screen", () => {
+    for (const [areas, n] of [[[AREA], 4], [[SMALL], 1], [[SMALL], 2]] as const) {
+      const all = ["a", "b", "c", "d", "e", "f"];
+      const { now } = good(many(all, n), [...areas]);
+      // No title bar of a project is between those of another: beside it, or above all of it, or below.
+      for (const p of all) {
+        for (const q of all.slice(all.indexOf(p) + 1)) {
+          const [s, t] = [strip(now, p), strip(now, q)];
+          expect(Math.abs(s.x - t.x) >= 160 || s.below < t.y || t.below < s.y, `${p} ${q} ${JSON.stringify([s, t])}`).toBe(true);
+        }
+      }
+    }
   });
 
-  it("brings back what reaches past the screen", () => {
-    good([win(1, -300, 39), win(2, 1900, 1100), win(3, -3000, 5000)]);
+  it("takes a window whose task's beginning is not known at all for the oldest, and goes by its number at the same time", () => {
+    expect(good([win(1, "a", 0), win(2, "a", 500), win(4, "a", 400), win(3, "a", 400)]).now.map((w) => w.id)).toEqual([2, 4, 3, 1]);
   });
 
-  it("keeps the title bars free where the rows of two corners would be in each other's way", () => {
-    // Every other window is at the top: those in front cover the title bars of the lower corner's.
-    const many = (n: number, x: number) => Array.from({ length: n }, (_, i) => win(x + i, x, i % 2 ? 60 : 700));
-    const placed = good(many(12, 1180));
-    expect(new Set(placed.map((p) => p.corner))).toEqual(new Set(["tr", "br"]));
-    good([...many(8, 1180), ...many(8, 20)]);
-    // Upper and lower do not fit any more on a small screen: together at one corner then.
-    good(many(9, 500).map((w) => ({ ...w, h: 560 })), [{ x: 0, y: 25, w: 1440, h: 800 }]);
+  it("keeps every title bar free with many windows, and stays on the screen however many there are", () => {
+    good(many(["a"], 30));
+    good([...many(["a"], 25), ...many(["b"], 1).map((w) => ({ ...w, id: 900 })), ...many(["c"], 2).map((w) => ({ ...w, id: w.id + 900 }))]);
+    good(many(["a"], 12, { h: 1000 }));
+    good(many(["a", "b"], 4), [{ x: 0, y: 25, w: 900, h: 800 }]);
+    put(many(["a", "b", "c"], 70));
+    put(many(["a"], 9, { w: 1440, h: 760 }), [SMALL]);
   });
 
-  it("begins another row beside a full one, and never leaves the screen however many there are", () => {
-    good(Array.from({ length: 30 }, (_, i) => win(i, 1180, 50)));
-    good(Array.from({ length: 12 }, (_, i) => win(i, 30, 50, 860, 1000)));
-    const crowd = Array.from({ length: 200 }, (_, i) => win(i, (i * 97) % 1100, 39 + ((i * 53) % 700)));
-    const placed = tidy(crowd, [AREA], TITLE);
-    expect(placed).toHaveLength(200);
-    for (const w of at(placed, crowd)) expect(inside(w, AREA)).toBe(true);
-  });
-
-  it("arranges each screen by itself, also one to the left of or above the main one", () => {
-    const left = { x: -1920, y: 25, w: 1920, h: 1055 };
-    const above = { x: 0, y: -1080, w: 1920, h: 1080 };
-    const windows = [win(1, 100, 100), win(2, -1900, 80), win(3, -900, 500), win(4, 200, -1000), win(5, -200, 100)];
-    const placed = good(windows, [AREA, left, above]);
-    const now = at(placed, windows);
-    expect(now.map((w) => [AREA, left, above].findIndex((a) => inside(w, a)))).toEqual([0, 1, 1, 2, 0]);
-    expect(now.map((w) => w.corner)).toEqual(["tl", "tl", "br", "tl", "tl"]);
-  });
-
-  it("leaves a window alone that fills the height of the screen, as a full screen one does", () => {
-    const placed = tidy([win(1, 0, 39, 2056, 1290), win(2, 0, 39, 1028, 1290), win(3, 100, 100)], [AREA], TITLE);
-    expect(placed.map((p) => p.id)).toEqual([3]);
+  it("manages windows of different sizes", () => {
+    good([win(1, "a", 1, { w: 900, h: 300 }), win(2, "a", 2, { w: 700, h: 700 }), win(3, "c", 1, { w: 500, h: 900 }), win(4, "c", 2, { h: 200 }), win(5, "b", 1, { w: 1100 })]);
   });
 
   it("changes nothing when it is done again", () => {
-    // 18 at one corner reach past the middle of the screen.
-    let windows = Array.from({ length: 18 }, (_, i) => win(i, 20, 50));
-    const first = good(windows);
-    windows = at(first, windows).map(({ corner, ...w }) => ({ ...w, corner }));
-    expect(tidy(windows, [AREA], TITLE)).toEqual(first);
+    for (const windows of [many(["a", "b", "c"], 3), many(["a", "b", "c", "d", "e", "f"], 4), many(["a"], 30), many(["a", "b", "c"], 70)]) {
+      const first = put(windows);
+      const again = put(first.now, [AREA], first.places);
+      expect(again).toEqual(first);
+      // Also after the app was started anew: it does not know then where they were.
+      expect(put(first.now).now).toEqual(first.now);
+    }
+  });
+
+  it("leaves a project at its place when others come and go", () => {
+    const first = good(many(["a", "b", "c", "d"], 2));
+    // "a" has no window any more: "b" to "d" do not move up. "e" takes what became free.
+    const without = good(first.now.filter((w) => w.project !== "a"), [AREA], first.places);
+    expect(places(without.now)).toEqual(places(first.now.filter((w) => w.project !== "a")));
+    const more = good([...without.now, ...many(["e"], 2).map((w) => ({ ...w, id: w.id + 900 }))], [AREA], without.places);
+    expect(strip(more.now, "e")).toEqual(strip(first.now, "a"));
+    expect(strip(more.now, "d")).toEqual(strip(first.now, "d"));
+  });
+
+  it("puts a project on one screen: where it was, else where most of its windows are", () => {
+    const left = { x: -1920, y: 25, w: 1920, h: 1055 };
+    const windows = [win(1, "a", 1, { x: 100, y: 100 }), win(2, "a", 2, { x: -1900, y: 80 }), win(3, "a", 3, { x: -900, y: 500 }), win(4, "b", 1, { x: 200, y: 200 }), win(5, "b", 2, { x: -3000, y: 5000 }), win(6, "b", 3, { x: 300, y: 300 })];
+    const first = good(windows, [AREA, left]);
+    for (const w of first.now) expect(inside(w, w.project === "a" ? left : AREA)).toBe(true);
+    // New ones on the main screen, and more of them: the project stays where it is.
+    const later = good([...first.now, ...[7, 8, 9, 10].map((id) => win(id, "a", id, { x: 500, y: 100 }))], [AREA, left], first.places);
+    for (const w of later.now.filter((x) => x.project === "a")) expect(inside(w, left)).toBe(true);
+  });
+
+  it("arranges the windows of another desktop by themselves, each project at the same place", () => {
+    const { now } = good([...many(["a", "b"], 2), ...many(["a", "b"], 3, { shown: false }).map((w) => ({ ...w, id: w.id + 900 }))]);
+    for (const p of ["a", "b"]) {
+      const [here, there] = [true, false].map((shown) => strip(now.filter((w) => w.shown === shown), p));
+      expect([here!.y, Math.abs(here!.x - there!.x) <= 24]).toEqual([there!.y, true]);
+    }
+  });
+
+  it("leaves a window alone that is about as high as the screen, as a full screen one is, or wider", () => {
+    const left = [win(1, "a", 1, { x: 0, y: 39, w: 2056, h: 1290 }), win(2, "a", 2, { x: 0, y: 39, w: 1028, h: 1236 }), win(3, "a", 3, { x: 0, y: 39, w: 2036, h: 1234 }), win(4, "a", 4, { w: 2100 })];
+    expect(tidy([...left, win(5, "a", 5)], [AREA], TITLE, ["a"]).placed.map((p) => p.id)).toEqual([5]);
+    expect(tidy(left, [AREA], TITLE, ["a"])).toEqual({ placed: [], places: new Map() });
+    expect(tidy([], [AREA], TITLE, ["a"]).placed).toEqual([]);
+    expect(tidy([win(1, "a", 1)], [], TITLE, ["a"]).placed).toEqual([]);
+  });
+});
+
+describe("which window is in front", () => {
+  /** What Terminal does with "set index": takes the window out, and puts it in at that place. */
+  const terminal = (row: number[], steps: Array<{ id: number; to: number }>) => {
+    const now = [...row];
+    for (const { id, to } of steps) {
+      now.splice(now.indexOf(id), 1);
+      now.splice(to - 1, 0, id);
+    }
+    return now;
+  };
+  const check = (row: number[], order: number[]) => {
+    const steps = reorder(order, new Map(order.map((id) => [id, row.indexOf(id) + 1])));
+    // Only the chats' windows are touched, and every other keeps its place.
+    for (const s of steps) expect(order).toContain(s.id);
+    const ours = [...order];
+    expect(terminal(row, steps)).toEqual(row.map((id) => (order.includes(id) ? ours.shift()! : id)));
+    return steps;
+  };
+
+  it("has the chats' windows change places among themselves, and leaves the person's where they are", () => {
+    // 90 and more: the person's.
+    check([1, 2, 3], [3, 2, 1]);
+    check([91, 1, 92, 2, 93, 94, 3, 95], [3, 1, 2]);
+    check([1, 2, 91, 92, 3, 4, 93, 5], [5, 4, 3, 2, 1]);
+    check([4, 91, 2, 92, 1, 93, 3], [1, 2, 3, 4]);
+  });
+
+  it("does nothing when they are in order already", () => {
+    expect(check([91, 1, 92, 2, 3], [1, 2, 3])).toEqual([]);
+    expect(reorder([], new Map())).toEqual([]);
+    expect(reorder([7], new Map([[7, 4]]))).toEqual([]);
   });
 });
 
 describe("asking Terminal for its windows", () => {
-  it("reads places, sizes and screens, and sets places only", async () => {
+  it("reads places, sizes, order and screens, and sets places and order only", async () => {
     const asked: string[][] = [];
     const mac = tidyMac(async (_command, args) => {
       asked.push(args);
-      if (args.includes("JavaScript")) return '{"screens":[{"x":0,"y":39,"w":2056,"h":1236}],"title":32}\n';
-      return args.includes("/dev/ttys001") ? "11 -20 39 860 499 false\n12 1179 685 860 589 true\nnonsense\n\n" : "2\n";
+      if (args.includes("JavaScript")) return '{"screens":[{"x":0,"y":39,"w":2056,"h":1236}],"title":32,"shown":[70,11]}\n';
+      return args.includes("/dev/ttys001") ? "1 11 -20 39 860 499 false /dev/ttys001\n4 12 1179 685 860 589 true /dev/ttys002 /dev/ttys003\nnonsense\n\n" : "2\n";
     });
     expect(await mac.read(["/dev/ttys001"], 1000)).toEqual({
       windows: [
-        { id: 11, x: -20, y: 39, w: 860, h: 499, inDock: false },
-        { id: 12, x: 1179, y: 685, w: 860, h: 589, inDock: true },
+        { at: 1, id: 11, x: -20, y: 39, w: 860, h: 499, inDock: false, shown: true, ttys: ["/dev/ttys001"] },
+        { at: 4, id: 12, x: 1179, y: 685, w: 860, h: 589, inDock: true, shown: false, ttys: ["/dev/ttys002", "/dev/ttys003"] },
       ],
       screens: [AREA],
       title: 32,
     });
-    expect(await mac.move([{ id: 11, x: 0, y: 39, corner: "tl" }, { id: 13, x: -5, y: 73, corner: "tl" }])).toBe(2);
-    expect(asked.at(-1)!.slice(2)).toEqual(["11", "0", "39", "13", "-5", "73"]);
-    // Nothing that would bring a window to the front, type into it or change its size.
-    for (const script of asked.map((a) => a.find((x) => x.includes("on run"))).filter(Boolean)) expect(script).not.toMatch(/activate|set index|do script|keystroke|set bounds|set size|close/);
+    expect(await mac.move([{ id: 11, x: 0, y: 39 }, { id: 13, x: -5, y: 73 }], [{ id: 13, to: 2 }])).toBe(2);
+    expect(asked.at(-1)!.slice(2)).toEqual(["11", "0", "39", "13", "-5", "73", "order", "13", "2"]);
+    // The order is not touched while the person types in Terminal.
+    expect(asked.at(-1)![1]).toMatch(/if frontmost then exit repeat[^]*set index of/);
+    // Nothing that would bring Terminal to the front, type into a window or change its size.
+    for (const script of asked.map((a) => a.find((x) => x.includes("on run"))).filter(Boolean)) expect(script).not.toMatch(/activate|set frontmost|do script|keystroke|set bounds|set size|close/);
   });
 });

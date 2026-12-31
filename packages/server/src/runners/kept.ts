@@ -6,12 +6,14 @@
 
 import {
   FIRST_MARK,
+  goneUpTo,
   leftCounts,
   MOST_LEFT,
   MOST_NOTE_TEXT,
   MOST_PROJECT_LEFT,
   nextMark,
   noteThatCounts,
+  NOTE_BY,
   tooMany,
   type Kept,
   type LeftMark,
@@ -43,13 +45,25 @@ export interface ManagerNote {
 interface Note extends NoteSaid {
   /** Its number, by which the computers agree on it. Without one it is only this computer's. */
   n?: number;
+  /** Under this number the same words were taken away before (core/kept.ts). */
+  over?: number;
   there?: boolean;
   /** The person said whose it is: the manager does not move it by itself. */
   placed?: boolean;
 }
 
+/** Taken away, or gone to make room for others. */
+type Gone = Omit<NoteMark, "id" | "v">;
+
 /** "there": the manager on another computer left it. "again": the manager here may look at it all the same. */
 type Left = LeftMark & { there?: boolean; again?: boolean };
+
+/**
+ * With the same number, on two computers: the greater of these counts. All that is told is in it, or each would keep its
+ * own for good; the mark of a phone, which only takes rights away, before none.
+ */
+const leftPrint = ({ v }: { v: LeftSaid }) => JSON.stringify([v.event, v.message, v.everyday === true, v.at]);
+const projectPrint = (p: ProjectLeft) => JSON.stringify([p.texts, p.at]);
 
 /** Taken away: so many are kept. */
 const MAX_GONE = 300;
@@ -65,8 +79,8 @@ const object = (x: unknown): Record<string, unknown> => (x && typeof x === "obje
 export class KeptByManager {
   /** Oldest first. */
   private notes: Note[] = [];
-  /** By id: the numbers of those that were taken away. */
-  private gone = new Map<string, number>();
+  /** By id: those that were taken away, or made room. */
+  private gone = new Map<string, Gone>();
   private left = new Map<string, Left>();
   private project: (ProjectLeft & { there?: boolean }) | undefined;
 
@@ -80,9 +94,16 @@ export class KeptByManager {
       const by: NoteBy = o.from === "person" ? "person" : o.everyday === true ? "phone" : o.asked === true ? "asked" : "manager";
       // Before the computers told each other: the person's rules are about the project; of the manager's nobody said so.
       const n = isNumber(o.n) ? o.n : o.here !== true && by === "person" && tellable(text) ? FIRST_MARK : undefined;
-      this.notes.push({ text, at: isTime(o.at) ? new Date(o.at).toISOString() : new Date(0).toISOString(), by, ...(n && { n }), ...(o.there === true && { there: true }), ...(o.placed === true && { placed: true }) });
+      this.notes.push({ text, at: isTime(o.at) ? new Date(o.at).toISOString() : new Date(0).toISOString(), by, ...(n && { n, ...(isNumber(o.over) && o.over < n && { over: o.over }) }), ...(o.there === true && { there: true }), ...(o.placed === true && { placed: true }) });
     }
-    for (const [id, n] of Object.entries(object(kept.gone))) if (isNumber(n)) this.gone.set(id, n);
+    // Which of them only made room stands beside the numbers, as an older version knows the numbers alone. It counts while the number is the same.
+    const room = new Map(Object.entries(object(kept.room)).map(([id, x]) => [id, object(x)]));
+    for (const [id, n] of Object.entries(object(kept.gone))) {
+      if (!isNumber(n)) continue;
+      const r = room.get(id);
+      const by = r?.n === n ? NOTE_BY.find((x) => x === r.by) : undefined;
+      this.gone.set(id, { n, ...(by && { room: by, ...(isNumber(r!.over) && r!.over < n && { over: r!.over }) }) });
+    }
     for (const x of Array.isArray(kept.left) ? (kept.left as Left[]) : []) if (typeof x?.task === "string" && isNumber(x.n) && typeof x.v?.event === "string") this.left.set(x.task, x);
     const p = object(kept.project);
     if (isNumber(p.n) && isTime(p.at) && Array.isArray(p.texts)) this.project = { n: p.n, at: p.at, texts: p.texts.filter((t): t is string => typeof t === "string"), ...(p.there === true && { there: true }) };
@@ -91,9 +112,10 @@ export class KeptByManager {
 
   /** As the project's file has it. The notes stand as they did, so that an older version still finds them. */
   file(): { notes: unknown[]; kept: unknown } {
+    const room = [...this.gone].flatMap(([id, { n, room: by, over }]) => (by ? [[id, { n, by, ...(over && { over }) }] as const] : []));
     return {
       notes: this.notes.map(({ by, n, ...x }) => ({ ...x, from: by === "person" ? "person" : "manager", ...(by === "phone" && { everyday: true }), ...(by === "asked" && { asked: true }), ...(n === undefined ? { here: true } : { n }) })),
-      kept: { gone: Object.fromEntries(this.gone), left: [...this.left.values()], ...(this.project && { project: this.project }) },
+      kept: { gone: Object.fromEntries([...this.gone].map(([id, g]) => [id, g.n])), ...(room.length && { room: Object.fromEntries(room) }), left: [...this.left.values()], ...(this.project && { project: this.project }) },
     };
   }
 
@@ -110,25 +132,35 @@ export class KeptByManager {
   /** It is one of the project now, or was changed: it counts more than what any other computer says of it. */
   private tell(note: Note): void {
     const id = noteId(note.text);
-    note.n = nextMark(note.n ?? this.gone.get(id));
+    const was = this.gone.get(id);
+    const over = was && goneUpTo({ ...was, v: null });
+    if (over) note.over = over;
+    note.n = nextMark(note.n ?? was?.n);
     this.gone.delete(id);
   }
 
   private takeAway(note: Note): void {
     this.notes = this.notes.filter((x) => x !== note);
-    if (note.n !== undefined) this.forget(noteId(note.text), nextMark(note.n));
+    if (note.n !== undefined) this.forget(noteId(note.text), { n: nextMark(note.n) });
   }
 
-  private forget(id: string, n: number): void {
-    this.gone.set(id, n);
+  /** It goes to make room. The person may have written the same on a computer that this one has not heard of: it says whose note went, and there the person's stays. */
+  private pushOut(note: Note): void {
+    if (note.n === undefined || note.by === "person") return this.takeAway(note);
+    this.notes = this.notes.filter((x) => x !== note);
+    this.forget(noteId(note.text), { n: nextMark(note.n), room: note.by, ...(note.over && { over: note.over }) });
+  }
+
+  private forget(id: string, gone: Gone): void {
+    this.gone.set(id, gone);
     if (this.gone.size <= MAX_GONE) return;
     // The same ones on every computer, so that they do not give each other back what one of them forgot.
-    this.gone = new Map([...this.gone].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_GONE));
+    this.gone = new Map([...this.gone].sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_GONE));
   }
 
   /** The notes of the project and those of this computer do not push each other out. */
   private makeRoom(): void {
-    for (const note of [...tooMany(this.notes.filter((x) => x.n !== undefined)), ...tooMany(this.notes.filter((x) => x.n === undefined))]) this.takeAway(note);
+    for (const note of [...tooMany(this.notes.filter((x) => x.n !== undefined)), ...tooMany(this.notes.filter((x) => x.n === undefined))]) this.pushOut(note);
   }
 
   /**
@@ -158,7 +190,7 @@ export class KeptByManager {
     if (here === false || (here === undefined && by === "person")) if (tellable(clean)) this.tell(note);
     this.makeRoom();
     // One at a time: there may be more from when there was another computer.
-    if (alone) for (const x of tooMany(this.notes).slice(0, 1)) this.takeAway(x);
+    if (alone) for (const x of tooMany(this.notes).slice(0, 1)) this.pushOut(x);
     return this.notes.includes(note);
   }
 
@@ -175,8 +207,9 @@ export class KeptByManager {
 
   /** Only this computer's from now on: the others lose it. */
   private toHere(note: Note): void {
-    this.forget(noteId(note.text), nextMark(note.n));
+    this.forget(noteId(note.text), { n: nextMark(note.n) });
     delete note.n;
+    delete note.over;
     delete note.there;
   }
 
@@ -236,8 +269,8 @@ export class KeptByManager {
   tells(event: (task: string) => string | undefined): Kept {
     return {
       notes: [
-        ...this.notes.flatMap(({ text, at, by, n }): NoteMark[] => (n === undefined ? [] : [{ id: noteId(text), n, v: { text, at, by } }])),
-        ...[...this.gone].map(([id, n]) => ({ id, n, v: null })),
+        ...this.notes.flatMap(({ text, at, by, n, over }): NoteMark[] => (n === undefined ? [] : [{ id: noteId(text), n, v: { text, at, by }, ...(over && { over }) }])),
+        ...[...this.gone].map(([id, { n, room, over }]): NoteMark => ({ id, n, v: null, ...(room && { room, ...(over && { over }) }) })),
       ],
       left: [...this.left.values()].filter((l) => l.v.event === event(l.task)).map(({ task, n, v }) => ({ task, n, v })),
       ...(this.project && { project: { n: this.project.n, at: this.project.at, texts: this.project.texts } }),
@@ -250,9 +283,9 @@ export class KeptByManager {
     for (const m of said.notes) this.takeNote(m);
     this.notes.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     this.makeRoom();
-    for (const m of said.left) if (leftCounts(m, this.left.get(m.task), (x) => JSON.stringify([x.v.event, x.v.message]))) this.left.set(m.task, { ...m, there: true });
+    for (const m of said.left) if (leftCounts(m, this.left.get(m.task), leftPrint)) this.left.set(m.task, { ...m, there: true });
     this.fewLeft();
-    if (said.project && leftCounts<ProjectLeft>(said.project, this.project, (x) => JSON.stringify(x.texts))) this.project = { ...said.project, there: true };
+    if (said.project && leftCounts<ProjectLeft>(said.project, this.project, projectPrint)) this.project = { ...said.project, there: true };
     return { notes: this.told() !== before.notes, left: JSON.stringify([[...this.left.values()], this.project]) !== before.left };
   }
 
@@ -263,13 +296,13 @@ export class KeptByManager {
   private takeNote(m: NoteMark): void {
     const same = this.notes.find((x) => noteId(x.text) === m.id);
     const was = this.gone.get(m.id);
-    const known: NoteMark | undefined = same?.n !== undefined ? { id: m.id, n: same.n, v: { text: same.text, at: same.at, by: same.by } } : was !== undefined ? { id: m.id, n: was, v: null } : undefined;
+    const known: NoteMark | undefined = same?.n !== undefined ? { id: m.id, n: same.n, v: { text: same.text, at: same.at, by: same.by }, ...(same.over && { over: same.over }) } : was ? { id: m.id, ...was, v: null } : undefined;
     let now = noteThatCounts(m, known);
     if (now === known) return;
     if (!now.v) {
       // One with the same words that is only this computer's stays.
       if (same?.n !== undefined) this.notes = this.notes.filter((x) => x !== same);
-      this.forget(m.id, now.n);
+      this.forget(m.id, { n: now.n, ...(now.room && { room: now.room, ...(now.over && { over: now.over }) }) });
       return;
     }
     // The project has the rule now that was only this computer's: one note, and who said it here counts too.
@@ -277,6 +310,6 @@ export class KeptByManager {
     this.gone.delete(m.id);
     const theirs = now.v === m.v;
     this.notes = this.notes.filter((x) => x !== same);
-    this.notes.push({ ...now.v!, n: now.n, ...((theirs || same?.there) && { there: true }) });
+    this.notes.push({ ...now.v!, n: now.n, ...(now.over && { over: now.over }), ...((theirs || same?.there) && { there: true }) });
   }
 }

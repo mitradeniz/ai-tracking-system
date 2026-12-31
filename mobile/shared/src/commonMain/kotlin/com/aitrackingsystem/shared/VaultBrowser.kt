@@ -21,7 +21,7 @@ sealed interface BrowserAsk {
     val until: Long
     val code: String get() = codeOfHash(Base64Url.decode(req)).take(4)
 
-    /** Where an item has to belong to: exactly there. */
+    /** Where an item has to belong to (isFor). */
     val place: FillPlace.Site get() = FillPlace.Site(host, "")
 
     /** A form that wants to be filled in. "epk": what the answer is closed for, and nothing else is. */

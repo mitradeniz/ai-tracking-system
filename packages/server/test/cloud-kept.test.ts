@@ -74,9 +74,14 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
   const same = (a: Computer, b: Computer) => until(() => JSON.stringify(notes(a).sort()) === JSON.stringify(notes(b).sort()), 20_000);
   /** What the manager was told, look by look, on any computer. */
   const looks = async () => (await wholeLines(log).catch(() => [])).map((l) => (JSON.parse(l) as { stdin: string }).stdin).filter((s) => s.includes("You are the manager of the project"));
+  /** The manager is on, and automatic dispatch off, as after a person who turned that off again: these tests are about notes and reports. */
   const manages = async (c: Computer, settings: object = {}) => {
+    // Turned on in the app the manager brings automatic dispatch with it, and 0.4 s later the free chats get tasks: who came
+    // first, that or the test, was a matter of how busy the computer was. Written down as on already it brings nothing.
+    await c.app!.runs.store.setManager(c.key, { enabled: true, provider: "codex", binary: FAKE });
     for (const chat of ["a", "b"]) await c.app!.runs.saveChat(c.key, chat, { provider: "codex", binary: FAKE, sessionId: "fake-session", workdir: path.dirname(c.plan) });
     await c.app!.supervisor.setSettings(c.key, { enabled: true, provider: "codex", binary: FAKE, ...settings });
+    expect(c.app!.runs.store.project(c.key).autoDispatch).toBe(false);
   };
   const answers = (answer: object) => (process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "Looked.", ...answer }));
   /** The person writes to the manager, and it answers so. */
@@ -89,6 +94,13 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     answers({});
     return state(c).log.find((r) => r.message)!;
   };
+  /** As a look of the manager keeps a note of the project. */
+  const keep = (c: Computer, text: string, by: "manager" | "phone") => {
+    const s = c.app!.supervisor as unknown as { keeps: (key: string) => { add: (text: string, by: string, here: boolean) => boolean }; persist: (key: string) => void; told: (key: string) => void };
+    s.keeps(c.key).add(text, by, false);
+    s.persist(c.key);
+    s.told(c.key);
+  };
   const doc = async (of: Computer, by: Computer) => {
     const cloud = by.app!.cloud as unknown as { asks: { reader: { doc: (p: string, name: string) => Promise<{ body: ChatsDoc } | null> } } };
     return (await cloud.asks.reader.doc(PROJECT, chatsName(of.kid)))?.body;
@@ -97,7 +109,9 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
   beforeAll(async () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-kept-"));
   });
-  afterEach(async () => {
+  afterEach(async ({ task }) => {
+    // Before anything is closed: what a rare failure was can be told only from this.
+    if (task.result?.state === "fail") console.error(history().join("\n"));
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "AITRACK_NO_LOGIN_SHELL", "FAKE_MANAGER_ANSWER"]) {
       if (env[k] === undefined) delete process.env[k];
@@ -105,6 +119,15 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     }
   });
   afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+
+  /** What happened to each task, what the manager did and who manages, on each computer that is on. For a run that failed. */
+  const history = () =>
+    [one, two].filter((c) => c?.app).flatMap((c) => [
+      `--- ${c.name}: ${JSON.stringify(c.app!.runs.lead(c.key))}`,
+      ...c.app!.manager.context(c.key).board.tasks.flatMap((v) => [`${v.task.id} is ${v.status}`, ...v.runtime.history.map((e) => `  ${e.ts} ${e.type} ${e.agent ?? "-"} (${e.source}${e.origin === undefined ? "" : `, from ${e.origin}`}) ${e.message ?? ""}`)]),
+      ...state(c).log.map((r) => `look ${r.startedAt} ${r.state}: ${JSON.stringify(r.actions)}`),
+      `left: ${JSON.stringify(state(c).left)}`,
+    ]);
 
   /** Both on, each trusts the other, and the first one manages. */
   const both = async (name: string) => {
@@ -251,6 +274,21 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     expect([one, two].map((c) => state(c).notes.find((n) => n.text.startsWith("Approve"))!.everyday)).toEqual([true, true]);
   });
 
+  it("the same words, written there later without a connection: the mark of a phone reaches that computer without anybody doing anything", { timeout: 120_000 }, async () => {
+    await both("Later");
+    lines[1]!.state.mode = "down";
+    lines[1]!.cut();
+    await until(() => two.app!.cloud!.status().connected === false, 20_000);
+    for (const [c, by] of [[one, "phone"], [two, "manager"]] as const) {
+      keep(c, "Agent C writes the docs", by);
+      await pause(20);
+    }
+    const marks = () => [one, two].map((c) => state(c).notes.map((n) => n.everyday === true));
+    expect(marks()).toEqual([[true], [false]]);
+    lines[1]!.state.mode = "pass";
+    await until(() => JSON.stringify(marks()) === "[[true],[true]]", 30_000);
+  });
+
   it("without a connection each goes on, and once it is back both have the same 20", { timeout: 120_000 }, async () => {
     await both("Apart");
     one.app!.supervisor.addNote(one.key, "Taken away on one, kept again on the other");
@@ -266,15 +304,22 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     two.app!.supervisor.addNote(two.key, "Taken away on one, kept again on the other");
     for (let i = 0; i < 12; i += 1) one.app!.supervisor.addNote(one.key, `First ${i}`);
     for (let i = 0; i < 12; i += 1) two.app!.supervisor.addNote(two.key, `Second ${i}`);
+    // The person's rule here, and there later the same words of the manager, which make room there first.
+    one.app!.supervisor.addNote(one.key, "No force push");
+    await pause(5);
+    keep(two, "No force push", "manager");
     lines[1]!.state.mode = "pass";
     const project = (c: Computer) => state(c).notes.filter((n) => !n.here).map((n) => n.text).sort();
     await until(() => project(one).length === MAX_NOTES && project(one).some((t) => t.startsWith("Second")) && JSON.stringify(project(one)) === JSON.stringify(project(two)), 60_000);
     expect(notes(two)).toContain("Only here");
     expect(project(one)).not.toContain("Taken away on one");
     expect(project(one)).toContain("Second 11");
+    const rule = () => [one, two].map((c) => state(c).notes.find((n) => n.text === "No force push")?.from);
+    await until(() => rule().every((from) => from === "person"), 20_000);
     // It stays so, and they do not go on writing to each other.
     await pause(4000);
     const kept = [project(one), project(two)];
+    expect(kept[0]).toEqual(kept[1]);
     for (const l of lines) l.clear();
     await pause(4000);
     expect(lines.flatMap((l) => l.asked.filter((a) => a.startsWith("PUT") && a.includes("/docs/")))).toEqual([]);
