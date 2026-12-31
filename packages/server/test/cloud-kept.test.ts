@@ -89,6 +89,13 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     answers({});
     return state(c).log.find((r) => r.message)!;
   };
+  /** As a look of the manager keeps a note of the project. */
+  const keep = (c: Computer, text: string, by: "manager" | "phone") => {
+    const s = c.app!.supervisor as unknown as { keeps: (key: string) => { add: (text: string, by: string, here: boolean) => boolean }; persist: (key: string) => void; told: (key: string) => void };
+    s.keeps(c.key).add(text, by, false);
+    s.persist(c.key);
+    s.told(c.key);
+  };
   const doc = async (of: Computer, by: Computer) => {
     const cloud = by.app!.cloud as unknown as { asks: { reader: { doc: (p: string, name: string) => Promise<{ body: ChatsDoc } | null> } } };
     return (await cloud.asks.reader.doc(PROJECT, chatsName(of.kid)))?.body;
@@ -256,13 +263,8 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     lines[1]!.state.mode = "down";
     lines[1]!.cut();
     await until(() => two.app!.cloud!.status().connected === false, 20_000);
-    // As a look of the manager keeps them, on each.
-    type Inside = { keeps: (key: string) => { add: (text: string, by: string, here: boolean) => boolean }; persist: (key: string) => void; told: (key: string) => void };
     for (const [c, by] of [[one, "phone"], [two, "manager"]] as const) {
-      const s = c.app!.supervisor as unknown as Inside;
-      s.keeps(c.key).add("Agent C writes the docs", by, false);
-      s.persist(c.key);
-      s.told(c.key);
+      keep(c, "Agent C writes the docs", by);
       await pause(20);
     }
     const marks = () => [one, two].map((c) => state(c).notes.map((n) => n.everyday === true));
@@ -286,15 +288,22 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     two.app!.supervisor.addNote(two.key, "Taken away on one, kept again on the other");
     for (let i = 0; i < 12; i += 1) one.app!.supervisor.addNote(one.key, `First ${i}`);
     for (let i = 0; i < 12; i += 1) two.app!.supervisor.addNote(two.key, `Second ${i}`);
+    // The person's rule here, and there later the same words of the manager, which make room there first.
+    one.app!.supervisor.addNote(one.key, "No force push");
+    await pause(5);
+    keep(two, "No force push", "manager");
     lines[1]!.state.mode = "pass";
     const project = (c: Computer) => state(c).notes.filter((n) => !n.here).map((n) => n.text).sort();
     await until(() => project(one).length === MAX_NOTES && project(one).some((t) => t.startsWith("Second")) && JSON.stringify(project(one)) === JSON.stringify(project(two)), 60_000);
     expect(notes(two)).toContain("Only here");
     expect(project(one)).not.toContain("Taken away on one");
     expect(project(one)).toContain("Second 11");
+    const rule = () => [one, two].map((c) => state(c).notes.find((n) => n.text === "No force push")?.from);
+    await until(() => rule().every((from) => from === "person"), 20_000);
     // It stays so, and they do not go on writing to each other.
     await pause(4000);
     const kept = [project(one), project(two)];
+    expect(kept[0]).toEqual(kept[1]);
     for (const l of lines) l.clear();
     await pause(4000);
     expect(lines.flatMap((l) => l.asked.filter((a) => a.startsWith("PUT") && a.includes("/docs/")))).toEqual([]);
