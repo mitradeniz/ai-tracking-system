@@ -46,15 +46,19 @@ import com.aitrackingsystem.shared.near
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The page over another app, whose form is filled in when the person said yes. In the app's own look and language. */
+/** The page over another app, whose form is filled in when the person said yes. */
 @Composable
-fun FillApp(model: VaultModel, settings: Settings, reader: Reader, place: FillPlace, password: Boolean, close: (Filled?) -> Unit) = InLanguage(settings.language) {
+fun FillApp(model: VaultModel, settings: Settings, reader: Reader, place: FillPlace, password: Boolean, close: (Filled?) -> Unit) = OverPage(settings, reader) { FillScreen(model, place, password, close) }
+
+/** Over another app, in this one's look and language. */
+@Composable
+internal fun OverPage(settings: Settings, reader: Reader, content: @Composable () -> Unit) = InLanguage(settings.language) {
     LookTheme(settings.look) {
         SystemBars(Look.current.colors.dark)
         val c = Look.current.colors
         CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
-                FillScreen(model, place, password, close)
+                content()
                 reader.page.collectAsState().value?.let { ReadScreen(it, reader) }
             }
         }
@@ -97,15 +101,18 @@ fun FillScreen(model: VaultModel, place: FillPlace, password: Boolean, close: (F
                 Small(stringResource(if (place is FillPlace.Site) Res.string.fill_nothing_site else Res.string.fill_nothing_app))
             }
             else -> {
-                if (items.any { it.text.near(place) != null }) Text(stringResource(Res.string.fill_near_text), color = Look.current.colors.warn)
-                Panel(padding = PaddingValues(0.dp), gap = 0) { items.forEachIndexed { i, e ->
-                    if (i > 0) HorizontalDivider(color = Look.current.colors.line)
-                    Column(Modifier.fillMaxWidth().clickable(!v.busy, stringResource(Res.string.fill_this), Role.Button) { scope.launch { fill(e) } }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text(e.text.title, color = Look.current.colors.strong, fontWeight = FontWeight.Medium)
-                        if (e.text.account.isNotEmpty()) Small(e.text.account)
-                        e.text.near(place)?.let { Small(stringResource(Res.string.fill_near, it)) }
-                    }
-                } }
+                val (near, exact) = items.partition { it.text.near(place) != null }
+                listOf(exact, near).filter { it.isNotEmpty() }.forEach { group ->
+                    if (group === near) Text(stringResource(Res.string.fill_near_text), color = Look.current.colors.warn)
+                    Panel(padding = PaddingValues(0.dp), gap = 0) { group.forEachIndexed { i, e ->
+                        if (i > 0) HorizontalDivider(color = Look.current.colors.line)
+                        Column(Modifier.fillMaxWidth().clickable(!v.busy, stringResource(Res.string.fill_this), Role.Button) { scope.launch { fill(e) } }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(e.text.title, color = Look.current.colors.strong, fontWeight = FontWeight.Medium)
+                            if (e.text.account.isNotEmpty()) Small(e.text.account)
+                            e.text.near(place)?.let { Small(stringResource(Res.string.fill_near, it)) }
+                        }
+                    } }
+                }
             }
         }
         LineButton(stringResource(Res.string.fill_close), Modifier.fillMaxWidth()) { close(null) }

@@ -12,7 +12,7 @@ sealed interface FillPlace {
     /** A page, by the name of its site as a browser says it that is known not to make it up. */
     data class Site(val host: String, override val app: String) : FillPlace { override val name get() = host }
 
-    /** An app, by the keys that its package is or was signed with, each as in [appIn]. */
+    /** An app, by the keys that its package is or was signed with, each as in [appIn]; the one of now last. */
     data class App(override val app: String, val ids: Set<String>) : FillPlace { override val name get() = app }
 }
 
@@ -55,9 +55,9 @@ class Filled(val account: String, val password: String?) { override fun toString
 /**
  * A field of a form, as the system tells of it. "site": scheme and host of the page it is on; null: it is the app's own. "own": the browser said the
  * site of this very field, not only of the page around it. "hints": what the form itself says it is for, in small letters. "secret": what is typed
- * there is not shown. "seen": it is on the screen and takes text.
+ * there is not shown. "named": what else the form calls it, in small letters. "seen": it is on the screen and takes text.
  */
-data class FormField<T>(val id: T, val site: Pair<String?, String>? = null, val own: Boolean = false, val hints: Set<String> = emptySet(), val secret: Boolean = false, val seen: Boolean = true, val focused: Boolean = false)
+data class FormField<T>(val id: T, val site: Pair<String?, String>? = null, val own: Boolean = false, val hints: Set<String> = emptySet(), val secret: Boolean = false, val seen: Boolean = true, val focused: Boolean = false, val named: String = "")
 
 /** The fields to fill in; one of them at least. */
 data class FormWants<T>(val account: T?, val password: T?)
@@ -80,7 +80,7 @@ fun <T> wantsOf(all: List<FormField<T>>, page: Boolean): FormWants<T>? {
     val fields = all.filter { it.seen }
     val at = fields.indexOfFirst { it.focused }
     if (at < 0) return null
-    fun other(f: FormField<T>) = f.hints.any { it.isElse() }
+    fun other(f: FormField<T>) = f.hints.any { it.isElse() } || f.isCode()
     // On a page only a field that hides what is in it: a hint alone could have the password stand there for all to read.
     fun password(f: FormField<T>) = !other(f) && (f.secret || !page && f.hints.any { it in PASSWORDS })
     fun account(f: FormField<T>) = !f.secret && !other(f) && f.hints.any { it in ACCOUNTS }

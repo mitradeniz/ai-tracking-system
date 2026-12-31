@@ -59,6 +59,9 @@ class TrackerApp : Application() {
     /** The lock screen is there, or the screen is off: what a notification says then can be read by anybody. */
     val locked = MutableStateFlow(true)
 
+    /** Typed into another app, for the person to keep or not. */
+    val typed by lazy { TypedHere() }
+
     val bell by lazy { Bell(this, prefs, settings, R.drawable.ic_notice, ::opens) }
 
     /** The system has asked about notifications. */

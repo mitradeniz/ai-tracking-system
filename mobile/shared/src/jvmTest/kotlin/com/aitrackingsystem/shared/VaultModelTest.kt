@@ -2391,6 +2391,53 @@ class VaultModelTest {
         assertEquals(listOf("Shop 2"), a.view.items.isFor(here, true).map { it.text.title })
     }
 
+    /** What was typed on the phone: as a new item, or in the one that is there; only for its place, and only with the vault open. */
+    @Test
+    fun whatWasTypedIsKeptByThePersonOnly() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val page = FillPlace.Site("login.example.org", "com.android.chrome")
+        val typed = Typed(page, "me@example.com", "made-up-typed-1")
+        a.model.lock()
+        assertNull(a.model.keep(typed, typed.account, "Shop"))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        assertTrue(a.model.unlock())
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        val before = a.view.items.size
+        assertNull(a.model.keep(typed, typed.account, "Shop"))
+        assertEquals(before, a.view.items.size)
+        a.answer = {}
+        assertEquals(listOf(VaultStep.Save), a.took { assertEquals(KeptAs.New, a.model.keep(typed, typed.account, "")) })
+        val e = a.entry("login.example.org")
+        assertEquals("me@example.com" to listOf("https://login.example.org"), e.text.account to e.text.sites)
+
+        // The same once more: it is opened to look, and nothing is written.
+        val again = Typed(FillPlace.Site("www.example.org", page.app), "", "made-up-typed-1")
+        assertEquals(listOf(VaultStep.Keep), a.took { assertEquals(KeptAs.Same, a.model.keep(again, "", "", e.item to e.ver)) })
+        assertEquals(e.ver, a.entry("login.example.org").ver)
+        // Another one: the one before stays beside it, and so do its addresses and its account.
+        val other = Typed(again.place, "", "made-up-typed-2")
+        assertEquals(listOf(VaultStep.Keep, VaultStep.Save), a.took { assertEquals(KeptAs.Changed, a.model.keep(other, "", "", e.item to e.ver)) })
+        val changed = a.entry("login.example.org")
+        assertEquals(e.text.sites to e.text.account, changed.text.sites to changed.text.account)
+        assertTrue(a.model.reveal(changed.item, changed.ver, SecretKind.Password))
+        assertEquals("made-up-typed-2" to listOf("made-up-typed-1"), a.view.shown!!.secret.let { it.secret to it.old.map { x -> x.secret } })
+        a.model.hideShown()
+        // Not over an item of another site, nor over a version that does not count any more.
+        val evil = Typed(FillPlace.Site("login.example.org.evil.example", page.app), "", "made-up-typed-3")
+        for ((t, ver) in listOf(evil to changed.ver, other to e.ver)) {
+            assertNull(a.model.keep(t, "", "", e.item to ver))
+            assertEquals(Say.VaultChanged, a.view.problem)
+        }
+
+        // An app by the key it is signed with now.
+        val ids = listOf("B", "A").map { "android://${it.repeat(85)}Q@com.example.shop" }
+        assertEquals(KeptAs.New, a.model.keep(Typed(FillPlace.App("com.example.shop", ids.toSet()), "me", "made-up-typed-4"), "me", "The shop's app"))
+        assertEquals(emptyList<String>() to listOf(ids[1]), a.entry("The shop's app").text.let { it.sites to it.apps })
+        for (text in a.files.map.values) assertFalse("made-up-typed" in text)
+        assertFalse("made-up-typed" in "${a.view}")
+    }
+
     @Test
     fun appsOfAnItemStayUnlessTheyAreChanged() = runBlocking {
         val a = TestPhone()

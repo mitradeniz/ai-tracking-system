@@ -34,6 +34,7 @@ import com.aitrackingsystem.shared.Filled
 import com.aitrackingsystem.shared.FreshKit
 import com.aitrackingsystem.shared.Hub
 import com.aitrackingsystem.shared.JcaCrypto
+import com.aitrackingsystem.shared.KeptAs
 import com.aitrackingsystem.shared.KeyGone
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.LooseKey
@@ -46,6 +47,7 @@ import com.aitrackingsystem.shared.Sealer
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.TakenIn
+import com.aitrackingsystem.shared.Typed
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.VaultAble
 import com.aitrackingsystem.shared.VaultDraft
@@ -833,7 +835,8 @@ class VaultScreenTest {
         add("The sign-in", "https://login.example.com")
         val t = filling(login)
         t.await("The sign-in")
-        assertTrue(t.texts().let { it.indexOf("The sign-in") < it.indexOf("Example shop") }, "${t.texts()}")
+        assertTrue(t.texts().let { all -> listOf("The sign-in", "This was saved for another address of the same site. Look at both addresses first.", "Example shop").map(all::indexOf).let { -1 !in it && it == it.sorted() } }, "${t.texts()}")
+        t.shot("fill-exact-and-near")
         assertEquals(1, t.texts().count { it.startsWith("Saved for: ") })
         assertFalse(closed)
     }
@@ -862,6 +865,82 @@ class VaultScreenTest {
         t.await("Unlock")
         assertFalse(t.texts().any { "Shop" in it || "@" in it })
         assertFalse(closed)
+    }
+
+    // --- keeping what was typed ---------------------------------------------------------------------
+
+    private var kept: KeptAs? = null
+    private fun keeping(account: String, password: String, host: String = "login.example.com", large: Boolean = false): Screen {
+        model.lock()
+        kept = null
+        closed = false
+        val typed = Typed(FillPlace.Site(host, "com.android.chrome"), account, password)
+        return Screen(Look.Ra) {
+            val here = @Composable { KeepScreen(model, typed, host) { kept = it; closed = true } }
+            Box(Modifier.fillMaxSize().background(Look.current.colors.bg)) { if (large) Large(here) else here() }
+        }
+    }
+    private fun secretOf(title: String) = runBlocking {
+        withTimeout(10_000) { model.view.first { !it.busy } }
+        val e = model.view.value.items.single { it.text.title == title }
+        assertTrue(model.reveal(e.item, e.sides.single().ver, SecretKind.Password))
+        model.view.value.shown!!.secret.also { model.hideShown() }
+    }
+
+    /** The item of the same account is what it goes into, unless the person says else; the password itself stands nowhere. */
+    @Test
+    fun aTypedPasswordOfAKnownAccountGoesIntoItsItem() {
+        ready()
+        val s = keeping("me@example.com", "made-up-typed-1")
+        s.await("Keep it")
+        for (t in listOf("login.example.com", "Example shop", "Saved for: shop.example.com", "The item gets this password. The one before it stays beside it.")) assertTrue(t in s.texts(), "$t in ${s.texts()}")
+        assertTrue(s.texts().none { "made-up" in it || it == "A second one" }, "${s.texts()}")
+        assertTrue("Name" !in s.texts(), "it is no new item")
+        assertTrue(s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        s.shot("keep-over")
+        s.touch("Keep it")
+        s.waitFor("kept") { closed }
+        assertEquals(KeptAs.Changed, kept)
+        assertEquals("made-up-typed-1" to listOf(SECRET), secretOf("Example shop").let { x -> x.secret to x.old.map { it.secret } })
+    }
+
+    @Test
+    fun aTypedPasswordOfANewAccountBecomesAnItem() {
+        ready()
+        val before = model.view.value.count
+        val s = keeping("new@example.com", "made-up-typed-1")
+        s.await("Name")
+        s.shot("keep-new")
+        // Left without a yes, nothing is there.
+        s.touch("Close, keep nothing")
+        s.waitFor("closed") { closed }
+        assertEquals(null to before, kept to model.view.value.count)
+
+        val t = keeping("new@example.com", "made-up-typed-1", "shop.example.org")
+        t.await("Name")
+        assertTrue("Where to keep it" !in t.texts(), "there is nothing for that site to choose from")
+        signsLeft = 0
+        t.touch("Keep it")
+        t.waitFor("the no") { !model.view.value.busy }
+        assertEquals(false to before, closed to model.view.value.count)
+        signsLeft = null
+        t.write("Name", "New shop")
+        t.touch("Keep it")
+        t.waitFor("kept") { closed }
+        assertEquals(KeptAs.New, kept)
+        assertEquals("made-up-typed-1", secretOf("New shop").secret)
+        assertEquals("new@example.com" to listOf("https://shop.example.org"), model.view.value.items.single { it.text.title == "New shop" }.text.let { it.account to it.sites })
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "tr-w390dp-h2400dp-mdpi")
+    fun thePageForWhatWasTypedFitsInTurkishAndLarge() {
+        ready()
+        val s = keeping("someone.with.a.long.name@example.com", "made-up-typed-1", large = true)
+        s.await("Sakla")
+        s.pick("Example shop")
+        s.await("Kaydın hesabı da yukarıdaki olur.")
+        s.shot("keep-tr-large")
     }
 
     @Test
@@ -1220,11 +1299,12 @@ class VaultScreenTest {
         assertEquals("new@example.com" to listOf("https://new.example.org"), model.view.value.items.single { it.text.title == "New shop" }.text.let { it.account to it.sites })
         s.waitFor("no more work") { !model.view.value.busy }
 
+        // Of another account than the item that is there: as a new one, unless the person says else.
         val again = offers("other@example.com", "made-up-new-2")
         s.await("Open the offer")
         s.yes("Open the offer")
         s.await("Where to keep it")
-        assertTrue(SemanticsProperties.Disabled in s.button("Keep it").config, "the person says where")
+        assertTrue("Name" in s.texts() && "The item gets this password. The one before it stays beside it." !in s.texts())
         s.pick("Example shop")
         s.await("The item gets the account above, too.")
         s.shot("offer-over")

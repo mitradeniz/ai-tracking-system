@@ -36,7 +36,7 @@ class VersionTest {
     @Test
     fun whatIsForTryingIsNotInARelease() {
         val main = File(mobile, "androidApp/src/main/AndroidManifest.xml").readText()
-        assertEquals(listOf(".MainActivity", ".FillActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
+        assertEquals(listOf(".MainActivity", ".FillActivity", ".KeepActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
         val outside = Regex("<(activity|service|receiver|provider)\\s[^>]*android:exported=\"true\"[^>]*>").findAll(main).map { it.value }.toList()
         assertEquals(Regex("android:exported=\"true\"").findAll(main).count(), outside.size)
         assertEquals(listOf(".MainActivity", ".VaultFiller"), outside.map { Regex("android:name=\"([^\"]+)\"").find(it)!!.groupValues[1] }, "only the app's own screen can be started from outside")
