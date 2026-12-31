@@ -55,6 +55,9 @@ compose.resources {
     packageOfResClass = "com.aitrackingsystem.app.res"
 }
 
+// Android's own code and the vault's keys in one process: with Gradle's 512 MB it ran out of memory, and then stood still.
+tasks.withType<Test>().configureEach { maxHeapSize = "1536m" }
+
 // The Android plugin wants the installable app in a module of its own (androidApp). The screens are
 // here, so building them still gives the app: ./gradlew :composeApp:assembleDebug
 tasks.register("assembleDebug") {
