@@ -62,7 +62,7 @@ fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk)
 
 /** Nothing on the phone helps but bringing the window to the front, so it takes less room. */
 @Composable
-private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, project: String?, state: UiState, desk: Desk) = Panel(padding = PaddingValues(16.dp, 12.dp, 12.dp, 12.dp)) {
+private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, project: String?, state: UiState, desk: Desk) = Panel(edge = Look.current.colors.warn, padding = PaddingValues(16.dp, 12.dp, 12.dp, 12.dp)) {
     val c = Look.current.colors
     val words = @Composable { m: Modifier ->
         Column(m, Arrangement.spacedBy(2.dp)) {

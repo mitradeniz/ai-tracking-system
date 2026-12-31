@@ -56,10 +56,16 @@ actual fun morningIn(days: Int): Long {
 actual fun SystemBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 
 @Composable
-actual fun SystemBars(dark: Boolean) {
+actual fun SystemBars(dark: Boolean, follows: Boolean) {
     val at = LocalUIViewController.current
-    // The clock, the keyboard and the system's own dialogs go with it.
-    LaunchedEffect(at, dark) { at.view.window?.overrideUserInterfaceStyle = if (dark) UIUserInterfaceStyle.UIUserInterfaceStyleDark else UIUserInterfaceStyle.UIUserInterfaceStyleLight }
+    // The clock, the keyboard and the system's own dialogs go with it. A window with a style of its own no longer hears of the system's: one that follows has none.
+    LaunchedEffect(at, dark, follows) {
+        at.view.window?.overrideUserInterfaceStyle = when {
+            follows -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+            dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            else -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        }
+    }
 }
 
 /** iOS lets no app forbid a screenshot. Its own picture of the app shows nothing on any page: [Tracker]. */

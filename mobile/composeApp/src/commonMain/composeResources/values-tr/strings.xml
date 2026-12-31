@@ -13,8 +13,14 @@
         <item quantity="other">%1$d iş engelli</item>
     </plurals>
     <string name="look_holo">Yeşil</string>
-    <string name="look_ra">Ra</string>
+    <string name="look_holo_text">Hep koyu</string>
+    <string name="look_phone">Telefona uy</string>
+    <string name="look_phone_text">Telefon koyuya geçince uygulama da geçer</string>
+    <string name="look_light">Açık</string>
+    <string name="look_dark">Koyu</string>
+    <string name="look_others">Başka görünümler</string>
     <string name="look_liquid">Sıvı cam</string>
+    <string name="look_liquid_text">Hep açık</string>
     <string name="nav_projects">Projeler</string>
     <string name="nav_eye">Göz: seni bekleyenler</string>
     <string name="nav_manager">Yönetici</string>

@@ -104,7 +104,7 @@ private fun Eye(mood: EyeMood, size: Dp, modifier: Modifier, gaze: EyeGaze, word
     val open = mood == EyeMood.Watching || mood == EyeMood.Busy
     val motion = remember { EyeMotion() }
     // The closed eye of Ra has nothing that moves, unless a task runs.
-    Moving(motion, on = open || look != Look.Ra || runs, busy = mood == EyeMood.Busy)
+    Moving(motion, on = open || !look.ra || runs, busy = mood == EyeMood.Busy)
     val to by animateOffsetAsState(Offset(gaze.x, gaze.y), tween(350, easing = Ease))
     Canvas(
         modifier.size(size).then(
@@ -119,12 +119,14 @@ private fun Eye(mood: EyeMood, size: Dp, modifier: Modifier, gaze: EyeGaze, word
             scale(this@Canvas.size.minDimension / 120f, this@Canvas.size.minDimension / 120f, Offset.Zero)
         }) {
             val c = look.colors
-            if (look == Look.Ra) disc(c) else ticks(c, motion)
+            // The eye of Ra is the same on a light ground: white on its black disc.
+            val e = if (look.ra) Look.Ra.colors else c
+            if (look.ra) disc(e) else ticks(c, motion)
             ring(c, motion)
             when {
-                mood == EyeMood.Half -> halfEye(c)
-                mood == EyeMood.Closed -> closedEye(c)
-                look == Look.Ra -> eyeOfRa(c, motion, to)
+                mood == EyeMood.Half -> halfEye(e)
+                mood == EyeMood.Closed -> closedEye(e)
+                look.ra -> eyeOfRa(e, motion, to)
                 else -> openEye(c, motion, to, busy = mood == EyeMood.Busy)
             }
         }

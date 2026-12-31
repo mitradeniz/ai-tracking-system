@@ -1,5 +1,6 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -27,7 +28,7 @@ import com.aitrackingsystem.app.res.jetbrains_mono_medium
 import com.aitrackingsystem.app.res.jetbrains_mono_regular
 import org.jetbrains.compose.resources.Font
 
-/** The three looks, as in the desktop app. Everything they differ in is in this file. */
+/** The three looks, as in the desktop app; Ra has a light one too. Everything they differ in is in this file. [LookChoice]: what the person chose. */
 enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val buttonRadius: Dp) {
     /** Green on black. */
     Holo(
@@ -38,23 +39,38 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
             main = Color(0xFF00FF41), ink = Color(0xFF00210A), warn = Color(0xFFFFD166), bad = Color(0xFFFF6B6B), onBad = Color(0xFF2B0000),
             veil = Color(0xFF000803).copy(alpha = 0.78f),
             core = Color(0xFFD8FFE0), deep = Color(0xFF003B12), iris = Color(0xFF12D64A), face = Color(0xFF010C04),
-            ringDone = Color(0xFF12B545), ringRun = Color(0xFFD8FFE0), ringYou = Color(0xFFFFD166), ringWait = Color(0xFF14401F),
+            live = Color(0xFF12B545), ringDone = Color(0xFF12B545), ringRun = Color(0xFFD8FFE0), ringYou = Color(0xFFFFD166), ringWait = Color(0xFF14401F),
             barDone = Color(0xFF00FF41), barRun = Color(0xFF0FA23A), barLeft = Color(0xFF14401F), barYou = Color(0xFFFFD166),
         ),
         mono = true, radius = 10.dp, buttonRadius = 8.dp,
     ),
 
-    /** The eye of Ra: white on black; the one the app starts with. */
+    /** The eye of Ra: white on black. */
     Ra(
         LookColors(
             dark = true,
             bg = Color(0xFF000000), panel = Color(0xFF131315), panel2 = Color(0xFF1A1A1D), mine = Color(0xFF242428), line = Color(0xFF3A3A3F),
             text = Color(0xFFD1D1D6), strong = Color(0xFFFFFFFF), soft = Color(0xFFA1A1A8),
-            main = Color(0xFFFFFFFF), ink = Color(0xFF000000), warn = Color(0xFFFFFFFF), bad = Color(0xFFFF6A61), onBad = Color(0xFF260000),
+            main = Color(0xFFFFFFFF), ink = Color(0xFF000000), warn = Color(0xFFFFD166), bad = Color(0xFFFF6A61), onBad = Color(0xFF260000),
             veil = Color(0xFF000000).copy(alpha = 0.72f),
             core = Color(0xFFFFFFFF), deep = Color(0xFF8E8E93), iris = Color(0xFFFFFFFF), face = Color(0xFF000000),
-            ringDone = Color(0xFF77777E), ringRun = Color(0xFFFFFFFF), ringYou = Color(0xFFFFFFFF), ringWait = Color(0xFF2C2C30),
+            live = Color(0xFFFFFFFF), ringDone = Color(0xFF77777E), ringRun = Color(0xFFFFFFFF), ringYou = Color(0xFFFFD166), ringWait = Color(0xFF2C2C30),
             barDone = Color(0xFFFFFFFF), barRun = Color(0xFF8E8E93), barLeft = Color(0xFF2C2C30), barYou = Color(0xFFFFD166),
+        ),
+        mono = false, radius = 18.dp, buttonRadius = 14.dp,
+    ),
+
+    /** The same on a light ground. Its eye is the one of [Ra], black disc and all: only the ring around it takes these colors. */
+    RaLight(
+        LookColors(
+            dark = false,
+            bg = Color(0xFFE8E9EF), panel = Color(0xFFF6F6F9), panel2 = Color(0xFFFBFBFD), mine = Color(0xFFFFFFFF), line = Color(0xFFC9CAD4),
+            text = Color(0xFF3A3A3C), strong = Color(0xFF111111), soft = Color(0xFF595A63),
+            main = Color(0xFF1C1C1E), ink = Color(0xFFFFFFFF), warn = Color(0xFFA35200), bad = Color(0xFFC5000F), onBad = Color(0xFFFFFFFF),
+            veil = Color(0xFF282A36).copy(alpha = 0.42f),
+            core = Color(0xFFFFFFFF), deep = Color(0xFF8E8E93), iris = Color(0xFFFFFFFF), face = Color(0xFF000000),
+            live = Color(0xFF1F8F4E), ringDone = Color(0xFF1F8F4E), ringRun = Color(0xFF111111), ringYou = Color(0xFFA35200), ringWait = Color(0xFFD3D4DC),
+            barDone = Color(0xFF1C1C1E), barRun = Color(0xFF7E7F88), barLeft = Color(0xFFD3D4DC), barYou = Color(0xFFA35200),
         ),
         mono = false, radius = 18.dp, buttonRadius = 14.dp,
     ),
@@ -68,17 +84,32 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
             main = Color(0xFF1C1C1E), ink = Color(0xFFFFFFFF), warn = Color(0xFFA35200), bad = Color(0xFFC5000F), onBad = Color(0xFFFFFFFF),
             veil = Color(0xFF282A36).copy(alpha = 0.42f),
             core = Color(0xFF8E8F98), deep = Color(0xFF1C1C1E), iris = Color(0xFF6B6C76), face = Color(0xFFFFFFFF),
-            ringDone = Color(0xFF1F8F4E), ringRun = Color(0xFF1C1C1E), ringYou = Color(0xFFD97A00), ringWait = Color(0xFFC3C4CE),
+            live = Color(0xFF1F8F4E), ringDone = Color(0xFF1F8F4E), ringRun = Color(0xFF1C1C1E), ringYou = Color(0xFFD97A00), ringWait = Color(0xFFC3C4CE),
             barDone = Color(0xFF1C1C1E), barRun = Color(0xFF7E7F88), barLeft = Color(0xFFD3D4DC), barYou = Color(0xFFA35200),
         ),
         mono = false, radius = 22.dp, buttonRadius = 16.dp,
     );
+
+    /** Whether its eye is the one of Ra. */
+    val ra: Boolean get() = this == Ra || this == RaLight
 
     companion object {
         /** The look in use here. */
         val current: Look
             @Composable @ReadOnlyComposable get() = LocalLook.current
     }
+}
+
+/** What the person can choose. "look": the one it always is; null: Ra, light or dark as the phone is. */
+enum class LookChoice(val look: Look?) {
+    Phone(null), Light(Look.RaLight), Dark(Look.Ra), Holo(Look.Holo), Liquid(Look.Liquid);
+
+    /** What is kept for it: the look's own name, as before there was a choice between light and dark. */
+    val saved: String get() = look?.name ?: name
+
+    /** The look it is now; another one when the phone turns dark or light. */
+    @Composable @ReadOnlyComposable
+    fun now(): Look = look ?: if (isSystemInDarkTheme()) Look.Ra else Look.RaLight
 }
 
 @Immutable
@@ -107,6 +138,8 @@ data class LookColors(
     val deep: Color,
     val iris: Color,
     val face: Color,
+    /** The dot of what is connected now. */
+    val live: Color,
     // The ring; blocked parts take "bad".
     val ringDone: Color,
     val ringRun: Color,
@@ -142,6 +175,13 @@ private fun interFont() = FontFamily(
     Font(Res.font.inter_medium, FontWeight.Medium),
     Font(Res.font.inter_bold, FontWeight.Bold),
 )
+
+/** What is inside is in the look that the person chose, and the system's bars with it. */
+@Composable
+fun ChosenLook(settings: Settings, content: @Composable () -> Unit) = LookTheme(settings.look.now()) {
+    SystemBars(Look.current.colors.dark, follows = settings.look == LookChoice.Phone)
+    content()
+}
 
 /** Gives what is inside the colors, the font and the corners of a look, for Material's parts too. */
 @Composable

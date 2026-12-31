@@ -98,7 +98,7 @@ internal fun TopRow(state: UiState, vault: Boolean, stop: (@Composable (Modifier
             m.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open)) { go(Place.Computers) }.heightIn(min = 48.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
-            Dot(if (state.away != null) c.bad else if (state.link == Link.Live) c.ringDone else c.soft)
+            Dot(if (state.away != null) c.bad else if (state.link == Link.Live) c.live else c.soft)
             Column(Modifier.weight(1f, fill = false)) {
                 val (name, how) = statusText(state)
                 name?.let { Text(it, color = c.text, fontSize = 13.sp, lineHeight = 1.3.em, maxLines = 1, overflow = TextOverflow.Ellipsis) }

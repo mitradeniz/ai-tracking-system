@@ -72,7 +72,7 @@ import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers, Vault }
+enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -90,9 +90,8 @@ private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Ale
 
 @Composable
 private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(settings.language) {
-    LookTheme(settings.look) {
+    ChosenLook(settings) {
         val c = Look.current.colors
-        SystemBars(c.dark)
         val state by model.state.collectAsState()
         var now by remember { mutableStateOf(nowMillis()) }
         LaunchedEffect(state) {
@@ -218,7 +217,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                     // Straight to the page and the words, unless the vault has to say first what is missing for it.
                     if (model.vault?.view?.value?.let { it.unsure && it.signer && !it.signerUsed } == true) written.vault.page = VaultPages.Page.Kit
                     go(Place.Vault)
-                }) { back() }
+                }, { go(Place.Look) }) { back() }
+                Place.Look -> LookScreen(settings) { back() }
                 Place.Computers -> ComputersScreen(state, model) { back() }
                 Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings) }) { back() } } ?: HomeScreen(state, desk)
             }

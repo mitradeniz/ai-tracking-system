@@ -15,9 +15,8 @@ import com.aitrackingsystem.app.res.*
 /** The phone does not give its keys: without them there is no app. It is tried again when the app is opened again. */
 @Composable
 internal fun NoKeys(settings: Settings) = InLanguage(settings.language) {
-    LookTheme(settings.look) {
+    ChosenLook(settings) {
         val c = Look.current.colors
-        SystemBars(c.dark)
         Box(Modifier.fillMaxSize().background(c.bg).padding(32.dp), Alignment.Center) { Text(stringResource(Res.string.say_key_failed), color = c.warn, textAlign = TextAlign.Center) }
     }
 }

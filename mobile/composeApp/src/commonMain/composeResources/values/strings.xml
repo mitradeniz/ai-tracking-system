@@ -15,8 +15,14 @@
     </plurals>
     <!-- The looks and the bar -->
     <string name="look_holo">Green</string>
-    <string name="look_ra">Ra</string>
+    <string name="look_holo_text">Always dark</string>
+    <string name="look_phone">As the phone is</string>
+    <string name="look_phone_text">When the phone turns dark, so does the app</string>
+    <string name="look_light">Light</string>
+    <string name="look_dark">Dark</string>
+    <string name="look_others">Other looks</string>
     <string name="look_liquid">Liquid glass</string>
+    <string name="look_liquid_text">Always light</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_eye">Eye: what waits for you</string>
     <string name="nav_manager">Manager</string>
