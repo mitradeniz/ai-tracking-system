@@ -905,7 +905,8 @@ it away on both. A reader leaves out an entry whose `id` is not that of its word
 | `person` | the person, in the app |
 
 When both computers have the note, the one with more of this stays with the higher `n`, whichever that came from. So a manager that writes the same words by itself, on a computer that had not
-heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full. With the same `n` the greater `by` counts, then the earlier `at`, then the smaller `text` (it may differ in capitals).
+heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full.
+When the person adds in the app what is there already, whoever wrote it, the note is theirs from then on: `by: person`, with a new `at` (room is made for others from the oldest) and, for one of the project, a new `n`, so it is theirs on every computer. One that is only this computer's stays there unless they say otherwise. The manager by itself, and a message from a phone without the fingerprint, change neither whose it is nor the mark. With the same `n` the greater `by` counts, then the earlier `at`, then the smaller `text` (it may differ in capitals).
 A computer that wrote the lesser one later keeps it, with its higher `n`, until it hears back from the other one, which put the two together: a computer that changed something by what it heard writes its own document anew.
 As before, a message without the fingerprint drops only notes marked `phone`, and the manager drops one of the person only when they ask for it.
 
