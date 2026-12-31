@@ -2067,6 +2067,27 @@ describe("agent runners", () => {
     expect((await call("POST", `/api/projects/${key}/limits/retry`, { agent: "b" })).status).toBe(409);
   });
 
+  it("waits a minute, not a day, when a run ends at its limit just as that resets", async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "limitonce";
+    process.env.FAKE_LIMIT_TEXT = "You've hit your 5-hour limit · resets 5:40pm";
+    const reset = new Date(2026, 11, 31, 17, 40).getTime();
+    try {
+      vi.useFakeTimers({ toFake: ["Date"], now: reset });
+      await setRunner("b", { provider: "claude" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("blocked"), 6000);
+      const { limits } = (await call("GET", `/api/projects/${key}/runners`)).json;
+      expect(limits.map((l: { until: string }) => Date.parse(l.until))).toEqual([reset + 60_000]);
+      vi.setSystemTime(reset + 61_000);
+      await running.runs.checkLimits();
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("done"), 6000);
+    } finally {
+      delete process.env.FAKE_LIMIT_TEXT;
+      vi.useRealTimers();
+    }
+  });
+
   it("goes on by the clock when the limit resets, also right after the computer wakes up", async () => {
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_SCENARIO = "limitonce";
@@ -4004,6 +4025,104 @@ describe("Terminal runs (computer use)", () => {
     await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
     await until(() => running.runs.terminalBlocker(key, "b") === null, 4000);
     expect(running.runs.health(key)[0]?.window?.limited).toBeFalsy();
+  });
+
+  it("does not take the notice of a limit that just ended for one until tomorrow", { timeout: 40000 }, async () => {
+    const opened = catchTerminal();
+    const clock = (h: number, mi: number, s = 0) => new Date(2026, 11, 31, h, mi, s).getTime();
+    const limits = () => [...(running.runs as unknown as { limits: Map<string, { until: number }> }).limits.values()].map((l) => l.until);
+    const w = () => running.runs.terminals.of(key, "b")!;
+    try {
+      vi.useFakeTimers({ toFake: ["Date"], now: clock(17, 25) });
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+      const relay = await fakeRelay(opened[0]!.file);
+      const prompt = (text: string) => hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: text });
+      await prompt("go");
+      await waitFor("T3", "in_progress");
+      const real = performance.now.bind(performance);
+      /** Has the window draw this at that time, and the tracker read it. */
+      const draws = async (at: number, text: string) => {
+        vi.setSystemTime(at);
+        await relay.show(text);
+        const end = real() + 6000;
+        while (w().offset < running.runs.terminals.screenSize(w())) {
+          if (real() > end) throw new Error("The window was not read.");
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      };
+      const said = async () => {
+        const { events } = (await call("GET", `/api/projects/${key}`)).json as { events: { task: string; type: string; reason?: string; message?: string }[] };
+        return events.filter((e) => e.task === "T3");
+      };
+      await draws(clock(17, 32, 55), "\r\n  ⚠ Usage limit reached · wrapping up · limit resets 5:40pm · /upgrade to keep using Claude Code\r\n");
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("blocked"));
+      expect(limits()).toEqual([clock(17, 41)]);
+      await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("in_progress"));
+      expect(limits()).toEqual([]);
+      // The same notice drawn again just before the reset, at it, and after it: nobody waits for it.
+      for (const at of [clock(17, 39, 45), clock(17, 40), clock(17, 43), clock(18, 20), clock(21, 0)]) {
+        await draws(at, "\r\n  ⚠ Usage limit reached · limit resets 5:40pm\r\n");
+        expect(limits(), new Date(at).toTimeString()).toEqual([]);
+        expect(await statusOf("T3")).toBe("in_progress");
+      }
+      // A new limit, until tomorrow: the task and the others on that CLI wait for it.
+      const next = new Date(2027, 0, 1, 1, 31).getTime();
+      await draws(clock(21, 5), "\r\n  ⚠ Usage limit reached · limit resets 1:30am\r\n  Continuing automatically at 1:30am · Esc to cancel\r\n");
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("blocked"));
+      expect(limits()).toEqual([next]);
+      // It still waits when its notice is drawn again around the reset: until the same time.
+      for (const at of [next - 80_000, next - 60_000, next - 1000]) {
+        await draws(at, "\r\n  ⚠ Usage limit reached · limit resets 1:30am\r\n");
+        expect(limits(), new Date(at).toTimeString()).toEqual([next]);
+      }
+      expect((await said()).filter((e) => e.type === "blocked").map((e) => e.reason)).toEqual([clock(17, 41), next].map((t) => `Usage limit: Claude Code · until ${new Date(t).toISOString()}`));
+      // Then it is over for all, and Claude Code goes on by itself: that is not the person who writes to it.
+      vi.setSystemTime(next + 2000);
+      await running.runs.checkLimits();
+      expect(limits()).toEqual([]);
+      await draws(next + 90_000, "\r\n  ⚠ Usage limit reached · limit resets 1:30am\r\n");
+      expect(limits()).toEqual([]);
+      w().autoContinue = undefined;
+      w().limitUntil = undefined;
+      await prompt("Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.");
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("in_progress"));
+      expect((await said()).filter((e) => e.message?.startsWith("With you")).map((e) => e.message)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still knows after a restart which limit is over, when it reads a window's old notice again", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    const clock = (h: number, mi: number, s = 0) => new Date(2026, 11, 31, h, mi, s).getTime();
+    const limits = () => [...(running.runs as unknown as { limits: Map<string, { until: number }> }).limits.values()].map((l) => l.until);
+    try {
+      vi.useFakeTimers({ toFake: ["Date"], now: clock(17, 25) });
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+      const relay = await fakeRelay(opened[0]!.file);
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("in_progress"));
+      await relay.show("\r\n  ⚠ Usage limit reached · wrapping up · limit resets 5:40pm · /upgrade to keep using Claude Code\r\n");
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("blocked"), 6000);
+      await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
+      await vi.waitFor(async () => expect(await statusOf("T3")).toBe("in_progress"));
+      expect(limits()).toEqual([]);
+      await running.close();
+      vi.setSystemTime(clock(18, 30));
+      running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerDelayMs: 80, managerProviders: PROVIDERS_HERE });
+      catchTerminal();
+      const w = running.runs.terminals.of(key, "b")!;
+      await vi.waitFor(() => expect(w.tail).toContain("resets 5:40pm"), 6000);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(limits()).toEqual([]);
+      expect(await statusOf("T3")).toBe("in_progress");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lets a window take messages again once the limit it waited for is over, unless its task waits to go on by itself", { timeout: 20000 }, async () => {

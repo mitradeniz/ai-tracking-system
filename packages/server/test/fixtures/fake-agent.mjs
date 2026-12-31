@@ -150,7 +150,7 @@ if (scenario === "limit") {
   const at = Math.floor(Date.now() / 1000) + 3600;
   if (format === "claude") {
     out({ type: "system", subtype: "init", session_id: flag("--resume") ?? flag("--session-id") });
-    out({ type: "result", subtype: "success", is_error: true, result: `Claude AI usage limit reached|${at}`, session_id: flag("--session-id") });
+    out({ type: "result", subtype: "success", is_error: true, result: process.env.FAKE_LIMIT_TEXT ?? `Claude AI usage limit reached|${at}`, session_id: flag("--session-id") });
   } else {
     out({ type: "error", message: "You've hit your usage limit. Upgrade to Pro or try again in 1 hour 2 minutes." });
   }
