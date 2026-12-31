@@ -1,6 +1,9 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -141,6 +144,32 @@ class VaultModelTest {
             until("restarted") { it.stage != VaultView.Stage.Loading }
         }
         suspend fun look(what: String = "", test: (VaultView) -> Boolean): VaultView { model.look(); return until(what, test) }
+
+        /**
+         * What a phone took from the person is at first only on that phone, and goes to the hub a moment later. The fake hub tells nobody that it has
+         * something new, as the real one does: whoever is to find it looks after this.
+         */
+        suspend fun sent(): VaultView = look("sent") { it.waiting == 0 && it.hub == VaultHub.Same }
+
+        /** Without a connection. A look that goes on when it is lost has ended after this: it writes nothing into what the hub is then. */
+        suspend fun away(): VaultView {
+            online = false
+            return look("away") { it.hub == VaultHub.Unreached }
+        }
+
+        /** It has just looked, and the hub answered: it does not look again by itself, as it does for a while after a hub that did not. */
+        suspend fun quiet() {
+            away()
+            online = true
+            look("back") { it.hub == VaultHub.Same }
+        }
+
+        /** The answer to its next question for "what" is ready at the hub, but does not get here before "then" ends. What comes out ends when that is so. */
+        fun holds(what: String, then: suspend () -> Unit): CompletableDeferred<Unit> {
+            val held = CompletableDeferred<Unit>()
+            hub.coming = { method, path, who -> if (who == dayId && method == "GET" && path.substringBefore('?').endsWith("/$what") && held.complete(Unit)) then() }
+            return held
+        }
 
         /** From nothing to a vault whose kit was tried: its page and words. */
         suspend fun begin(): FreshKit {
@@ -326,7 +355,7 @@ class VaultModelTest {
         a.add("Shop", mapOf(SecretKind.Password to VaultSecret(SECRET), SecretKind.Code to VaultSecret(CODE)))
         a.add("Deleted").let { a.model.delete(it.item, it.sides.map { s -> s.ver }) }
         a.look { it.waiting == 0 }
-        a.online = false
+        a.away()
 
         val b = TestPhone()
         b.until { it.stage == VaultView.Stage.None }
@@ -422,8 +451,8 @@ class VaultModelTest {
         assertEquals(SECRET, b.secret("Shop").secret)
 
         // Both without a connection.
-        a.online = false
-        b.online = false
+        a.away()
+        b.away()
         assertTrue(a.change(a.entry("Shop"), "Shop A", mapOf(SecretKind.Password to VaultSecret("made-up A"))))
         assertTrue(b.change(b.entry("Shop"), "Shop B", mapOf(SecretKind.Password to VaultSecret("made-up B"))))
         a.online = true
@@ -443,7 +472,7 @@ class VaultModelTest {
         assertEquals(VaultView.Stage.Ready to VaultView.Stage.Ready, a.view.stage to b.view.stage)
 
         // Deleted on one, changed on the other without knowing: it stays, and says so.
-        a.online = false
+        a.away()
         assertTrue(a.change(a.entry("Shop A"), "Shop C"))
         b.entry("Shop A").let { assertTrue(b.model.delete(it.item, it.sides.map { s -> s.ver })) }
         b.look { it.waiting == 0 }
@@ -463,7 +492,7 @@ class VaultModelTest {
         a.look { it.waiting == 0 }
         b.look { it.items.size == 2 }
         // "a" writes on a train; meanwhile "c" comes with the kit of "b", and "b" goes.
-        a.online = false
+        a.away()
         a.add("Train")
         assertTrue(a.change(a.entry("Train"), "Train 2"))
         assertTrue(a.change(a.entry("Before"), "Before 2"))
@@ -570,7 +599,7 @@ class VaultModelTest {
         val before = hub.vaults.toMap()
         assertTrue(a.model.newKit(), "${a.view}")
         a.look { it.waiting == 0 && it.hub == VaultHub.Same }
-        a.online = false
+        a.away()
         a.look { it.hub == VaultHub.Unreached }
         hub.vaults.clear()
         hub.vaults.putAll(before)
@@ -594,7 +623,7 @@ class VaultModelTest {
         assertTrue(a.model.tryKit(kit.text, kit.words, "Trial"), "${a.view}")
         a.add("Mine")
         a.look("sent") { it.waiting == 0 && it.hub == VaultHub.Same }
-        a.online = false
+        a.away()
         a.look("away") { it.hub == VaultHub.Unreached }
         hub.vaults.clear()
         hub.vaults.putAll(before)
@@ -784,21 +813,81 @@ class VaultModelTest {
         assertTrue(c.model.comeIn(a.view.let!!.code), "${c.view}")
     }
 
+    /**
+     * As in the app: the hub tells of a change after it took it, and the phone looks. That word comes here while the phone still looks, with the
+     * answer to each of its requests already made; and the person does something at that moment, which breaks the look off. It has the change
+     * in the end, and nobody tells it a second time.
+     */
+    @Test
+    fun aChangeThatIsToldDuringALookIsNotLost() = runBlocking {
+        val (a, b) = TestPhone() to TestPhone()
+        a.begin()
+        letIn(a, b)
+        b.model.unlock()
+        b.look("closed for it") { it.unclosed == 0 }
+        b.sent()
+        for (person in listOf("does nothing", "does something after it", "does something before it")) for (what in listOf("vaults", "rosters", "changes")) {
+            val title = "New at $what, the person $person"
+            b.quiet()
+            val go = CompletableDeferred<Unit>()
+            val held = b.holds(what) { go.await() }
+            b.model.look()
+            withTimeout(10_000) { held.await() }
+            // The answer that is on its way does not have it.
+            a.add(title)
+            a.sent()
+            val own = "Own, $title"
+            if (person == "does something before it") b.add(own)
+            b.model.look()
+            if (person == "does something after it") b.add(own)
+            go.complete(Unit)
+            b.until(title) { v -> v.items.any { it.text.title == title } }
+            b.sent()
+            if (person != "does nothing") a.look(own) { v -> v.items.any { it.text.title == own } }
+        }
+    }
+
+    /** The word came, and the look that it began is broken off by the person who opens the vault: it is looked at again without another word. */
+    @Test
+    fun aLookThatThePersonBreaksOffIsMadeAgain() = runBlocking {
+        val (a, b) = TestPhone() to TestPhone()
+        a.begin()
+        letIn(a, b)
+        b.model.unlock()
+        b.look("closed for it") { it.unclosed == 0 }
+        b.sent()
+        for (what in listOf("vaults", "rosters", "changes")) {
+            val title = "New at $what"
+            b.quiet()
+            a.add(title)
+            a.sent()
+            // This answer never comes.
+            val held = b.holds(what) { awaitCancellation() }
+            b.model.look()
+            withTimeout(10_000) { held.await() }
+            assertTrue(b.model.unlock(), "${b.view}")
+            b.until(title) { v -> v.items.any { it.text.title == title } }
+        }
+    }
+
     // --- two lists of who is in ------------------------------------------------------------------------
+
+    /** A change is a while on its way: whoever looks for it too early does not find it, each time and not only on a busy computer. */
+    private fun slowly(ms: Long): suspend (String, String, String) -> Unit = { method, path, _ -> if (method == "POST" && path.endsWith("/changes")) delay(ms) }
 
     /** The hub forgets what "side" does and goes on from before: then this phone has a list that is not the hub's. */
     private suspend fun apart(side: TestPhone, work: suspend () -> Unit) {
         val before = hub.vaults.toMap()
         work()
         side.look("told the hub") { it.waiting == 0 && it.hub == VaultHub.Same }
-        side.online = false
-        side.look("away") { it.hub == VaultHub.Unreached }
+        side.away()
         hub.vaults.clear()
         hub.vaults.putAll(before)
     }
 
     @Test
     fun twoListsAreJoinedAndNothingIsLost() = runBlocking {
+        hub.going = slowly(50)
         val a = TestPhone()
         a.begin()
         for (t in listOf("Both", "Mine", "Theirs", "Deleted here", "Deleted there", "Same")) a.add(t)
@@ -817,17 +906,17 @@ class VaultModelTest {
             assertTrue(b.model.delete(b.entry("Deleted here").item, b.entry("Deleted here").sides.map { it.ver }))
             assertTrue(b.change(b.entry("Deleted there"), "Changed by b"))
             b.add("New at b")
+            b.sent()
             c.look { v -> v.items.any { it.text.title == "New at b" } }
             c.add("New at c")
             c.look { it.waiting == 0 }
-            c.online = false
+            c.away()
             e.model.unlock()
             e.look { v -> v.phones.size == 4 && v.items.isEmpty() || v.phones.size == 4 }
             e.model.unlock()
             e.add("New at e")
             e.look { it.waiting == 0 }
-            e.online = false
-            e.look { it.hub == VaultHub.Unreached }
+            e.away()
             e.add("Never sent by e")
             b.look { v -> v.count == 9 }
         }
@@ -991,7 +1080,7 @@ class VaultModelTest {
         val b = TestPhone()
         letIn(a, b)
         b.look { it.count == 5 && it.unclosed == 0 }
-        b.online = false
+        b.away()
         a.model.unlock()
         apart(a) {
             assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}")
@@ -1047,7 +1136,7 @@ class VaultModelTest {
         val b = TestPhone()
         letIn(a, b)
         b.look { it.count == 4 && it.unclosed == 0 }
-        b.online = false
+        b.away()
         a.model.unlock()
         apart(a) { assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}") }
         b.online = true
@@ -1086,7 +1175,7 @@ class VaultModelTest {
         val b = TestPhone()
         letIn(a, b)
         b.look { it.unclosed == 0 }
-        b.online = false
+        b.away()
         a.model.unlock()
         val before = hub.vaults.toMap()
         assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}")
@@ -1097,7 +1186,7 @@ class VaultModelTest {
         assertTrue(a.model.findPhone(code) && a.model.letPhoneIn(), "${a.view}")
         a.look { it.waiting == 0 }
         val right = hub.vaults.toMap()
-        a.online = false
+        a.away()
         hub.vaults.clear(); hub.vaults.putAll(before)
         b.online = true
         b.model.unlock()
@@ -1105,7 +1194,7 @@ class VaultModelTest {
         assertFalse(f.model.comeIn(a.view.let!!.code))
         assertEquals(Say.VaultOtherVault, f.view.problem)
         assertEquals(VaultView.Stage.None, f.view.stage)
-        b.online = false
+        b.away()
         hub.vaults.clear(); hub.vaults.putAll(right)
         assertTrue(f.model.comeIn(a.view.let!!.code), "${f.view}")
         assertEquals(listOf(a.kid, f.kid), f.view.phones.map { it.kid })
@@ -1236,7 +1325,7 @@ class VaultModelTest {
     fun newFingersEndTheKeysAndTheKitBringsItBack() = runBlocking {
         val a = TestPhone()
         val kit = a.begin()
-        a.online = false
+        a.away()
         a.add("Not sent yet")
         // A finger was added: every key that asks is gone.
         a.answer = { throw KeyGone() }
@@ -1352,7 +1441,7 @@ class VaultModelTest {
         val kit = a.begin()
         val e = a.add("Shop")
         a.look { it.waiting == 0 }
-        a.online = false
+        a.away()
         assertTrue(a.change(e, "Shop", mapOf(SecretKind.Password to VaultSecret(SECOND))))
         val (c, _) = recovered(kit)
         a.online = true
@@ -1364,8 +1453,10 @@ class VaultModelTest {
         assertEquals(SECOND, a.secret("Shop").secret)
         c.model.unlock()
         c.look("the other phone has it") { v -> v.hub == VaultHub.Same && v.items.any { it.text.title == "Shop" } }
-        // Read in between, the item may just have become a newer one: then it is opened once more.
-        withTimeout(10_000) { while (runCatching { c.secret("Shop").secret }.getOrNull() != SECOND) { c.model.look(); kotlinx.coroutines.delay(100) } }
+        // All of it is at the hub by now: the one that counts on the first phone comes to this one too.
+        val now = a.entry("Shop").sides.single().ver
+        c.look("the newest") { v -> v.items.single { it.text.title == "Shop" }.sides.map { it.ver } == listOf(now) }
+        assertEquals(SECOND, c.secret("Shop").secret)
     }
 
     @Test
@@ -1377,7 +1468,7 @@ class VaultModelTest {
         a.look { it.phones.size == 3 }
         a.model.unlock()
         val old = hub.vaults.values.single().book.newest.body.sweep.id
-        a.online = false
+        a.away()
         a.add("Train")
         c.model.unlock()
         assertTrue(c.model.takeOut(b.kid, "b"), "${c.view}")
@@ -1511,7 +1602,7 @@ class VaultModelTest {
         a.look { it.unclosed == 0 }; x.look { it.unclosed == 0 && it.hub == VaultHub.Same }
         // "x" is taken out by "a"; the hub shows "x" and "b" nothing of it, and gives "b" what "x" signs afterwards.
         val id = hub.vaults.keys.single()
-        x.online = false; b.online = false
+        x.away(); b.away()
         assertTrue(x.change(x.entry("Shop"), "Shop by the ousted", mapOf(SecretKind.Password to VaultSecret("made-up attack"))))
         val note = Json.decodeFromString(VaultNote.serializer(), x.files.map["note"]!!)
         val w = note.waits.single()
@@ -1590,7 +1681,7 @@ class VaultModelTest {
     fun aRecoveryWhoseAnswerWasLostIsRememberedByAnAppThatWasClosed() = runBlocking {
         val (b, kit) = lost()
         val keys = b.keys.openX963()
-        b.online = false
+        b.away()
         b.restart()
         // Nobody can say now whether it arrived.
         assertTrue(b.view.unsure)
@@ -1611,7 +1702,7 @@ class VaultModelTest {
         val (b, kit) = lost()
         val keys = b.keys.openX963()
         b.files.clear()
-        b.online = false
+        b.away()
         b.restart()
         assertFalse(b.model.setUp())
         assertEquals(Say.VaultUnsure, b.view.problem)
@@ -1695,7 +1786,7 @@ class VaultModelTest {
     @Test
     fun aFirstVaultNeedsNoHub() = runBlocking {
         val a = TestPhone()
-        a.online = false
+        a.away()
         a.until { it.stage == VaultView.Stage.None }
         assertTrue(a.model.setUp(), "${a.view}")
         assertNotNull(a.view.fresh)
@@ -2041,7 +2132,7 @@ class VaultModelTest {
         s.says = { "gone" }
         assertFalse(a.model.approve(next.question.req, 1))
         assertEquals(Say.VaultAskGone to 0, a.view.problem to a.view.asks.size)
-        a.online = false
+        a.away()
         assertFalse(a.model.lockService())
         assertEquals(Say.Unreachable, a.view.problem)
         a.online = true
@@ -2290,13 +2381,14 @@ class VaultModelTest {
     /** Two phones: one closes the item to chats, the other changed it without knowing. Until the person chose nobody gets anything. */
     @Test
     fun inConflictItIsClosedToChats() = runBlocking {
+        hub.going = slowly(250)
         val (a, s) = withService()
-        val b = recovered(a.model.let { assertTrue(it.newKit(), "${a.view}"); a.view.fresh!!.also { _ -> a.model.kitSaved() } }).first
+        val b = recovered(a.model.let { assertTrue(it.newKit(), "${a.view}"); a.view.fresh!!.also { _ -> a.model.kitSaved(); a.sent() } }).first
         a.look("both") { it.phones.size == 2 && it.hub == VaultHub.Same }
         if (!a.view.open) assertTrue(a.model.unlock())
         val e = b.entry("Example API")
         assertTrue(e.sides.single().open, "the rules came to the other phone too")
-        a.online = false
+        a.away()
         assertTrue(a.opened(r = null), "${a.view}")
         assertTrue(b.change(e, "Example API b"), "${b.view}")
         b.look("sent") { it.waiting == 0 }
