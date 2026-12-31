@@ -42,6 +42,7 @@ import com.aitrackingsystem.shared.VaultEntry
 import com.aitrackingsystem.shared.VaultModel
 import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.isFor
+import com.aitrackingsystem.shared.near
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -61,8 +62,8 @@ fun FillApp(model: VaultModel, settings: Settings, reader: Reader, place: FillPl
 }
 
 /**
- * Unlocks the vault, looks for the items of exactly this place, and has the person say yes to one. With nothing for it, it says so: there is no
- * way here to fill in another one all the same.
+ * Unlocks the vault, looks for the items of this place, and has the person say yes to one. With nothing for it, it says so: there is no way here
+ * to fill in another one all the same. An item for another address of the same site stands there with that address, and waits for the person.
  */
 @Composable
 fun FillScreen(model: VaultModel, place: FillPlace, password: Boolean, close: (Filled?) -> Unit) {
@@ -72,12 +73,12 @@ fun FillScreen(model: VaultModel, place: FillPlace, password: Boolean, close: (F
     var asked by remember { mutableStateOf(false) }
     val items = v.items.isFor(place, password)
     suspend fun fill(e: VaultEntry) { model.fill(e.item, e.sides.single().ver, place, password)?.let { close(it) } }
-    /** Opens it, and goes on by itself when there is no choice. */
+    /** Opens it, and goes on by itself when there is no choice, nor two addresses to look at. */
     suspend fun begin() {
         asked = true
         model.view.first { it.stage != VaultView.Stage.Loading }
         if (!model.unlock()) return
-        model.view.value.items.isFor(place, password).singleOrNull()?.let { fill(it) }
+        model.view.value.items.isFor(place, password).singleOrNull()?.takeIf { it.text.near(place) == null }?.let { fill(it) }
     }
     LaunchedEffect(Unit) { begin() }
     SystemBack(true) { close(null) }
@@ -95,14 +96,16 @@ fun FillScreen(model: VaultModel, place: FillPlace, password: Boolean, close: (F
                 Text(stringResource(Res.string.fill_nothing), color = Look.current.colors.strong)
                 Small(stringResource(if (place is FillPlace.Site) Res.string.fill_nothing_site else Res.string.fill_nothing_app))
             }
-            else -> Panel(padding = PaddingValues(0.dp), gap = 0) {
-                items.forEachIndexed { i, e ->
+            else -> {
+                if (items.any { it.text.near(place) != null }) Text(stringResource(Res.string.fill_near_text), color = Look.current.colors.warn)
+                Panel(padding = PaddingValues(0.dp), gap = 0) { items.forEachIndexed { i, e ->
                     if (i > 0) HorizontalDivider(color = Look.current.colors.line)
                     Column(Modifier.fillMaxWidth().clickable(!v.busy, stringResource(Res.string.fill_this), Role.Button) { scope.launch { fill(e) } }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Text(e.text.title, color = Look.current.colors.strong, fontWeight = FontWeight.Medium)
                         if (e.text.account.isNotEmpty()) Small(e.text.account)
+                        e.text.near(place)?.let { Small(stringResource(Res.string.fill_near, it)) }
                     }
-                }
+                } }
             }
         }
         LineButton(stringResource(Res.string.fill_close), Modifier.fillMaxWidth()) { close(null) }

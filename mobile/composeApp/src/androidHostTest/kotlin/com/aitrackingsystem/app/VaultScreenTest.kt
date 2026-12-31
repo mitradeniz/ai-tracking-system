@@ -793,7 +793,7 @@ class VaultScreenTest {
     }
 
     @Test
-    fun aFormGetsWhatIsForExactlyItsPlace() {
+    fun aFormGetsWhatIsForItsPlace() {
         ready()
         filling(shop).waitFor("filled in, as there is only one") { closed }
         assertEquals("me@example.com" to SECRET, given!!.account to given!!.password)
@@ -802,9 +802,9 @@ class VaultScreenTest {
         filling(shop, password = false).waitFor("the account") { closed }
         assertEquals("me@example.com" to null, given!!.account to given!!.password)
 
-        for (other in listOf(FillPlace.Site("www.shop.example.com", "com.android.chrome"), FillPlace.App("com.example.shop", setOf(SHOP_APP.id)))) {
+        for (other in listOf(FillPlace.Site("shop.example.com.evil.example", "com.android.chrome"), FillPlace.App("com.example.shop", setOf(SHOP_APP.id)))) {
             val s = filling(other)
-            s.await("There is nothing in the vault for exactly this place, so nothing is filled in.")
+            s.await("There is nothing in the vault for this place, so nothing is filled in.")
             assertFalse(s.texts().any { "Example shop" in it || "A second one" in it }, "nothing else of the vault is offered: ${s.texts()}")
             assertFalse(closed)
             s.shot("fill-nothing-${other.name}")
@@ -812,6 +812,30 @@ class VaultScreenTest {
             s.waitFor("closed") { closed }
             assertEquals(null, given)
         }
+    }
+
+    /** Of the same site, but another address: both stand there, and the only one waits for the person all the same. */
+    @Test
+    fun anotherAddressOfTheSameSiteIsShownBeforeItIsFilledIn() {
+        ready()
+        val login = FillPlace.Site("login.example.com", "com.android.chrome")
+        val s = filling(login)
+        s.await("Saved for: shop.example.com")
+        assertTrue(listOf("login.example.com", "Example shop", "This was saved for another address of the same site. Look at both addresses first.").all { it in s.texts() }, "${s.texts()}")
+        s.waitFor("nothing goes on") { !model.view.value.busy }
+        assertFalse(closed)
+        s.shot("fill-near")
+        s.touchFirst("Example shop")
+        s.waitFor("filled in") { closed }
+        assertEquals(SECRET, given!!.password)
+
+        // One for exactly this page stands first, and nothing beside it.
+        add("The sign-in", "https://login.example.com")
+        val t = filling(login)
+        t.await("The sign-in")
+        assertTrue(t.texts().let { it.indexOf("The sign-in") < it.indexOf("Example shop") }, "${t.texts()}")
+        assertEquals(1, t.texts().count { it.startsWith("Saved for: ") })
+        assertFalse(closed)
     }
 
     @Test
@@ -1066,11 +1090,11 @@ class VaultScreenTest {
         assertTrue(model.save(VaultDraft(null, null, title, account, listOf(site), emptyList(), mapOf(SecretKind.Password to VaultSecret("made-up-$title")))))
     }
 
-    /** Address and code first, also while it is locked; then only what is for exactly this address. */
+    /** Address and code first, also while it is locked; then only what is for this address. */
     @Test
     fun aFormOfTheBrowserIsFilledInAfterAYes() {
         withService()
-        add("Lookalike", "https://www.shop.example.com")
+        add("Lookalike", "https://shop-example.com")
         model.lock()
         val s = screen()
         s.await("Unlock")
@@ -1112,6 +1136,17 @@ class VaultScreenTest {
         s.yes("Fill in")
         s.waitFor("the third") { service.filled.size == 3 }
         assertEquals("work@example.com", service.filled.last().getValue("account").jsonPrimitive.content)
+        s.waitFor("no more work") { !model.view.value.busy }
+
+        // From another address of the same site: both addresses stand there.
+        browses("login.example.com")
+        s.await("login.example.com")
+        assertEquals(2, s.texts().count { it == "Saved for: shop.example.com" }, "${s.texts()}")
+        s.pick("work@example.com")
+        s.await("This was saved for another address of the same site. Look at both addresses first.")
+        s.shot("form-near")
+        s.yes("Fill in")
+        s.waitFor("the fourth") { service.filled.size == 4 }
     }
 
     /** One that comes just when the person presses takes no yes for a moment; and what was picked for one item is not kept for another. */
@@ -1121,14 +1156,14 @@ class VaultScreenTest {
         add("Shop at work", "https://shop.example.com", "work@example.com")
         val s = screen()
         s.await("Shop at work")
-        browses("api.example.com")
+        browses("api.example.org")
         s.await("Your browser asks for a password")
         browses()
         s.await("What is filled in")
         s.pick("Shop at work")
         s.waitFor("ready") { SemanticsProperties.Disabled !in s.button("Fill in").config }
-        browses("other.example.com")
-        s.await("other.example.com")
+        browses("other.example.org")
+        s.await("other.example.org")
         assertTrue(SemanticsProperties.Disabled in s.button("Fill in").config)
         s.waitFor("ready again") { SemanticsProperties.Disabled !in s.button("Fill in").config }
         // The one that was picked goes: the one that is left was not picked.
@@ -1146,7 +1181,7 @@ class VaultScreenTest {
         val s = screen()
         s.await("Example shop")
         browses("shop.example.com.evil.example")
-        s.await("There is nothing in the vault for exactly this place, so nothing is filled in.")
+        s.await("There is nothing in the vault for this place, so nothing is filled in.")
         assertTrue("shop.example.com.evil.example" in s.texts())
         assertTrue(s.texts().none { it == "Fill in" || it == "What is filled in" })
         s.shot("form-nothing")
@@ -1167,9 +1202,9 @@ class VaultScreenTest {
         withService()
         val s = screen()
         s.await("Example shop")
-        val q = offers("new@example.com", host = "new.example.com")
+        val q = offers("new@example.com", host = "new.example.org")
         s.await("Your browser offers a new password")
-        assertTrue(listOf("new.example.com", q.code).all { it in s.texts() } && s.texts().none { "new@example.com" in it || "made-up-new" in it })
+        assertTrue(listOf("new.example.org", q.code).all { it in s.texts() } && s.texts().none { "new@example.com" in it || "made-up-new" in it })
         s.shot("offer")
         s.yes("Open the offer")
         s.await("new@example.com")
@@ -1179,10 +1214,10 @@ class VaultScreenTest {
         s.shot("offer-new")
         s.write("Name", "New shop")
         s.yes("Keep it")
-        s.await("Kept in the vault: new.example.com.")
+        s.await("Kept in the vault: new.example.org.")
         s.await("New shop")
         assertEquals(listOf(q.req), service.saved.toList())
-        assertEquals("new@example.com" to listOf("https://new.example.com"), model.view.value.items.single { it.text.title == "New shop" }.text.let { it.account to it.sites })
+        assertEquals("new@example.com" to listOf("https://new.example.org"), model.view.value.items.single { it.text.title == "New shop" }.text.let { it.account to it.sites })
         s.waitFor("no more work") { !model.view.value.busy }
 
         val again = offers("other@example.com", "made-up-new-2")

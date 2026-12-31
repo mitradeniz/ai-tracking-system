@@ -20,15 +20,34 @@ sealed interface FillPlace {
 internal fun siteIn(address: String): String? = FILLED.matchEntire(address.trim())?.groupValues?.get(1)?.lowercase()?.takeIf(::isHost)
 private val FILLED = Regex("https://([A-Za-z0-9.-]+)(?:[/?#].*)?", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
-/** Whether it is for exactly this place: "www.shop.example.com" and "shop.example.com" are two, and so are an app and one that is signed by somebody else. */
+/**
+ * Whether it is for this place. A page: of exactly its site, or of another one of the same domain ([near]). An app: package and signing key are the
+ * same; one that somebody else signed is another.
+ */
 fun VaultText.isFor(place: FillPlace): Boolean = when (place) {
-    is FillPlace.Site -> sites.any { siteIn(it) == place.host }
+    is FillPlace.Site -> isExactly(place) || near(place) != null
     is FillPlace.App -> apps.any { a -> appIn(a)?.let { it in place.ids } == true }
 }
 
-/** The items for this place. One that two phones changed at once is not there until the person chose, and never the trial of the recovery. */
+private fun VaultText.isExactly(place: FillPlace.Site) = sites.any { siteIn(it) == place.host }
+
+/**
+ * The item's own address when it is not this page's, but one of the same domain, as "www.shop.example" is for "login.shop.example": then the person
+ * has to see both. Null: it is for exactly this place, or not for it at all.
+ */
+fun VaultText.near(place: FillPlace): String? {
+    if (place !is FillPlace.Site || isExactly(place)) return null
+    val domain = domainOf(place.host) ?: return null
+    return sites.firstNotNullOfOrNull { a -> siteIn(a)?.takeIf { domainOf(it) == domain } }
+}
+
+/**
+ * The items for this place, those for exactly it first. One that two phones changed at once is not there until the person chose, and never the
+ * trial of the recovery.
+ */
 fun List<VaultEntry>.isFor(place: FillPlace, password: Boolean): List<VaultEntry> =
     filter { e -> !e.conflict && !e.trial && e.text.isFor(place) && if (password) SecretKind.Password in e.sides.single().parts else e.text.account.isNotEmpty() }
+        .sortedBy { it.text.near(place) != null }
 
 /** What goes into the form. "password" is null when the form asks for the account only. */
 class Filled(val account: String, val password: String?) { override fun toString() = "Filled" }

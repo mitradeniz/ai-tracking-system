@@ -505,7 +505,7 @@ class VaultModel(
     } ?: false
 
     /**
-     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for exactly this place, was changed
+     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for this place, was changed
      * meanwhile, or the person said no. Without "password" only the account is asked for, and opening the vault was the question.
      */
     suspend fun fill(item: String, ver: String, place: FillPlace, password: Boolean): Filled? = doing {
@@ -1219,7 +1219,7 @@ class VaultModel(
         return q to (service()?.takeIf { it.kid == q.from } ?: throw NoticeException(Say.VaultAskGone))
     }
 
-    /** The one body that counts of an item that is for exactly this page; anything else is not filled in, nor written over from there. */
+    /** The one body that counts of an item that is for this page (isFor); anything else is not filled in, nor written over from there. */
     private fun fitting(q: BrowserAsk, item: String, ver: String, u: Unlocked): Pair<VaultItem, VaultText> {
         val e = book.counting(item).singleOrNull()?.takeIf { it.ver == ver && item != note.trial } ?: throw NoticeException(Say.VaultChanged)
         val text = titleOf(e.ver, u)
@@ -1228,7 +1228,7 @@ class VaultModel(
     }
 
     /**
-     * Sends the account and password of an item into the one form that asked. Only of an item for exactly its address, and only with the vault
+     * Sends the account and password of an item into the one form that asked. Only of an item for its address, and only with the vault
      * open: the person has seen what goes. "code": the one-time code of the moment too, which takes a confirmation of its own; what makes the
      * codes stays here.
      */
@@ -1277,7 +1277,7 @@ class VaultModel(
 
     /**
      * Keeps the offer that was opened: as a new item with this title, or as the new password of the item "over" (its id and version), which
-     * has to be for exactly this address. The one before it stays beside it. Then the service hears that it is done.
+     * has to be for this address. The one before it stays beside it. Then the service hears that it is done.
      */
     suspend fun keepOffer(req: String, title: String, over: Pair<String, String>? = null): Boolean = doing {
         val u = unlocked ?: throw NoticeException(Say.VaultLocked)

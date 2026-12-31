@@ -27,11 +27,13 @@ import com.aitrackingsystem.shared.BrowserAsk
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.VaultEntry
 import com.aitrackingsystem.shared.isFor
+import com.aitrackingsystem.shared.near
 import org.jetbrains.compose.resources.StringResource
 
 /*
  * What the person's own browser on the Mac asks for: what goes into one form, and keeping a new password. Address and code stand first, the
- * same as in the browser. Only items for exactly that address are offered; there is no way here to another one.
+ * same as in the browser. Only items for that address are offered, or for another one of the same site, which then stands with them; there is no
+ * way here to any other.
  */
 
 @Composable
@@ -46,13 +48,14 @@ private fun Head(title: StringResource, q: BrowserAsk) {
     Small(stringResource(Res.string.vault_browser_same))
 }
 
-/** One of several, or the only one there is. */
+/** One of several, or the only one there is. "near": it is for this other address of the same site. */
 @Composable
-private fun Vaulted.Pick(picked: Boolean, name: String, note: String, pick: () -> Unit) = Row(Modifier.fillMaxWidth().selectable(picked, role = Role.RadioButton) { pick(); touched() }.heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+private fun Vaulted.Pick(picked: Boolean, name: String, note: String, near: String? = null, pick: () -> Unit) = Row(Modifier.fillMaxWidth().selectable(picked, role = Role.RadioButton) { pick(); touched() }.heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     RadioButton(picked, null)
     Column(Modifier.weight(1f)) {
         Text(name, color = Look.current.colors.strong)
         if (note.isNotEmpty()) Small(note)
+        near?.let { Small(stringResource(Res.string.fill_near, it)) }
     }
 }
 
@@ -86,8 +89,9 @@ internal fun Vaulted.FormCard(q: BrowserAsk, calm: Boolean) = Panel(edge = Look.
     var code by remember(e?.sides) { mutableStateOf(false) }
     Column(Modifier.selectableGroup()) {
         Small(stringResource(Res.string.vault_form_item))
-        for (i in items) Pick(i == e, i.text.title, i.text.account) { picked = i.sides.single().ver }
+        for (i in items) Pick(i == e, i.text.title, i.text.account, i.text.near(q.place)) { picked = i.sides.single().ver }
     }
+    if (e?.text?.near(q.place) != null) Text(stringResource(Res.string.fill_near_text), color = Look.current.colors.warn)
     val hasCode = e != null && SecretKind.Code in e.sides.single().parts
     if (hasCode) Check(stringResource(Res.string.vault_form_code), code) { code = it; touched() }
     Answer(q, Res.string.vault_form_yes, calm && e != null && v.writes, if (hasCode && code) Res.string.vault_form_finger_code else Res.string.vault_form_finger) { e?.let { model.fillForm(q.req, it.item, it.sides.single().ver, hasCode && code) } }
@@ -110,11 +114,12 @@ internal fun Vaulted.OfferCard(q: BrowserAsk, calm: Boolean) = Panel(edge = Look
     val e: VaultEntry? = items.find { it.sides.single().ver == over }
     if (items.isNotEmpty() || !asNew) Column(Modifier.selectableGroup()) {
         Small(stringResource(Res.string.vault_offer_where))
-        for (i in items) Pick(i == e, i.text.title, i.text.account) { over = i.sides.single().ver; asNew = false }
+        for (i in items) Pick(i == e, i.text.title, i.text.account, i.text.near(q.place)) { over = i.sides.single().ver; asNew = false }
         Pick(asNew, stringResource(Res.string.vault_offer_new), "") { over = null; asNew = true }
     }
     if (asNew) Field(title, { title = it; touched() }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth())
     if (e != null) {
+        if (e.text.near(q.place) != null) Text(stringResource(Res.string.fill_near_text), color = Look.current.colors.warn)
         Small(stringResource(Res.string.vault_offer_old))
         if (o.account.isNotEmpty() && o.account != e.text.account) Text(stringResource(Res.string.vault_offer_account), color = Look.current.colors.warn)
     }
