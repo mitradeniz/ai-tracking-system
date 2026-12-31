@@ -1627,6 +1627,32 @@ describe("agent runners", () => {
     }
   });
 
+  it("a task that a chat took itself while automatic dispatch was about to send it is not sent again, and keeps its question", async () => {
+    await setRunner("a", { provider: "codex", binary: FAKE });
+    await setRunner("b", { provider: "codex", binary: FAKE });
+    // The app writes down that it starts something: a moment that takes longer on a busy computer. Meanwhile the chats report.
+    const runs = running.runs as unknown as { persistActive: () => Promise<void> };
+    const write = runs.persistActive.bind(runs);
+    let once = true;
+    runs.persistActive = async () => {
+      await write();
+      if (!once) return;
+      once = false;
+      for (const [task, agent] of [["T1", "a"], ["T3", "b"]] as const) {
+        await call("POST", "/api/report", { project: "demo", task, agent, status: "started" });
+        await call("POST", "/api/report", { project: "demo", task, agent, status: "blocked", reason: "Which colour?" });
+      }
+    };
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+    await until(() => !once);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect([await statusOf("T1"), await statusOf("T3")]).toEqual(["blocked", "blocked"]);
+    expect(await invocations().catch(() => [])).toEqual([]);
+    // It is no fault of the chat: its card says nothing of it.
+    const { chats, active } = (await call("GET", `/api/projects/${key}/runners`)).json;
+    expect(JSON.stringify([chats, active])).not.toMatch(/not sent again/);
+  });
+
   it("dispatches tasks put first before the board's own order, and takes them off the list when they start", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     const added = await call("POST", `/api/projects/${key}/tasks`, { task: { id: "T4", title: "Four", agent: "a", prompts: ["p"] } });

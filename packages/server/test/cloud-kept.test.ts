@@ -74,9 +74,14 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
   const same = (a: Computer, b: Computer) => until(() => JSON.stringify(notes(a).sort()) === JSON.stringify(notes(b).sort()), 20_000);
   /** What the manager was told, look by look, on any computer. */
   const looks = async () => (await wholeLines(log).catch(() => [])).map((l) => (JSON.parse(l) as { stdin: string }).stdin).filter((s) => s.includes("You are the manager of the project"));
+  /** The manager is on, and automatic dispatch off, as after a person who turned that off again: these tests are about notes and reports. */
   const manages = async (c: Computer, settings: object = {}) => {
+    // Turned on in the app the manager brings automatic dispatch with it, and 0.4 s later the free chats get tasks: who came
+    // first, that or the test, was a matter of how busy the computer was. Written down as on already it brings nothing.
+    await c.app!.runs.store.setManager(c.key, { enabled: true, provider: "codex", binary: FAKE });
     for (const chat of ["a", "b"]) await c.app!.runs.saveChat(c.key, chat, { provider: "codex", binary: FAKE, sessionId: "fake-session", workdir: path.dirname(c.plan) });
     await c.app!.supervisor.setSettings(c.key, { enabled: true, provider: "codex", binary: FAKE, ...settings });
+    expect(c.app!.runs.store.project(c.key).autoDispatch).toBe(false);
   };
   const answers = (answer: object) => (process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "Looked.", ...answer }));
   /** The person writes to the manager, and it answers so. */
@@ -104,7 +109,9 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
   beforeAll(async () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-kept-"));
   });
-  afterEach(async () => {
+  afterEach(async ({ task }) => {
+    // Before anything is closed: what a rare failure was can be told only from this.
+    if (task.result?.state === "fail") console.error(history().join("\n"));
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "AITRACK_NO_LOGIN_SHELL", "FAKE_MANAGER_ANSWER"]) {
       if (env[k] === undefined) delete process.env[k];
@@ -112,6 +119,15 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     }
   });
   afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+
+  /** What happened to each task, what the manager did and who manages, on each computer that is on. For a run that failed. */
+  const history = () =>
+    [one, two].filter((c) => c?.app).flatMap((c) => [
+      `--- ${c.name}: ${JSON.stringify(c.app!.runs.lead(c.key))}`,
+      ...c.app!.manager.context(c.key).board.tasks.flatMap((v) => [`${v.task.id} is ${v.status}`, ...v.runtime.history.map((e) => `  ${e.ts} ${e.type} ${e.agent ?? "-"} (${e.source}${e.origin === undefined ? "" : `, from ${e.origin}`}) ${e.message ?? ""}`)]),
+      ...state(c).log.map((r) => `look ${r.startedAt} ${r.state}: ${JSON.stringify(r.actions)}`),
+      `left: ${JSON.stringify(state(c).left)}`,
+    ]);
 
   /** Both on, each trusts the other, and the first one manages. */
   const both = async (name: string) => {
