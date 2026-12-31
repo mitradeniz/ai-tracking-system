@@ -248,6 +248,12 @@ export class ComputerFull extends HttpError {
     super(409, `As many chats work on this computer as may at once (${n}, over all projects).`);
   }
 }
+/** What was to begin by itself was taken meanwhile: the chat it is for reported on it, or another computer. No fault of the chat. */
+export class TakenMeanwhile extends HttpError {
+  constructor(task: string) {
+    super(409, `${task} was taken before it was sent, so it is not sent again.`);
+  }
+}
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -1702,7 +1708,7 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, began, retried: options.retried, extra, stops, told, room }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, began, retried: options.retried, extra, stops, told, room, free: options.auto === true && view.status === "ready" }),
     );
     await this.began(key, taskId);
     return started;
@@ -1881,6 +1887,8 @@ export class RunManager extends EventEmitter {
     told?: () => Promise<void>;
     /** Only while there is room on this computer (see `ComputerFull`). */
     room?: boolean;
+    /** It begins by itself, as nobody had it: only while that is so (see `TakenMeanwhile`). */
+    free?: boolean;
   }): Promise<RunSummary> {
     const { key, task, agent, runner, prompt, resume, kind, auto, sessionPrompt } = input;
     // Once the session is known: the prompt it read, and the conversation this task has.
@@ -2043,6 +2051,8 @@ export class RunManager extends EventEmitter {
     // the next start finds the run and the task waits for the person (see init).
     await this.persistActive();
     try {
+      // To get here took a while, more on a busy computer. What a chat reported meanwhile stands, such as a question.
+      if (input.free && this.manager.context(key).board.byId.get(task)?.status !== "ready") throw new TakenMeanwhile(task);
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
       } else {
@@ -3804,13 +3814,15 @@ export class RunManager extends EventEmitter {
         });
         if (!next) continue;
         taken.add(next);
+        // The board above is from before the others were started.
+        if (this.manager.context(key).board.byId.get(next)?.status !== "ready") continue;
         try {
           await this.start(key, next, agent, { auto: true });
           started.push(next);
         } catch (e) {
           if (this.stops.get(key) !== stops || e instanceof ComputerFull) break;
           // It waits for the hub now, and its card says so: that is no fault of the chat.
-          if (this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
+          if (!(e instanceof TakenMeanwhile) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
           this.emit("runners", { key });
         }
       }
@@ -3937,7 +3949,7 @@ export class RunManager extends EventEmitter {
       } catch (e) {
         if (this.stops.get(key) !== stops || e instanceof ComputerFull) return;
         tried.add(next.chat);
-        if (!(e instanceof NotNow) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${next.chat}`, (e as Error).message);
+        if (!(e instanceof NotNow || e instanceof TakenMeanwhile) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${next.chat}`, (e as Error).message);
         this.emit("runners", { key });
       }
     }
