@@ -485,9 +485,10 @@ export function sameRefusals(steps: Array<{ type: string; task?: string; detail:
 }
 
 /** What putting the Terminal windows in order did, in a sentence. */
-export function tidied({ arranged, kept }: { arranged: number; kept: number }, t: T): string {
+export function tidied({ arranged, kept, elsewhere = 0 }: { arranged: number; kept: number; elsewhere?: number }, t: T): string {
   if (!arranged) return t(kept ? "tidy_noneKept" : "tidy_none");
-  return kept ? t("tidy_doneKept", { n: arranged, kept }) : t("tidy_done", { n: arranged });
+  const done = kept ? t("tidy_doneKept", { n: arranged, kept }) : t("tidy_done", { n: arranged });
+  return elsewhere ? `${done}. ${t("tidy_elsewhere", { n: elsewhere })}` : done;
 }
 
 /** Errors the tracker explains in English, shown in the UI language. */

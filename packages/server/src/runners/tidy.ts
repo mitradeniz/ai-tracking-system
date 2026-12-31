@@ -1,9 +1,9 @@
 import { runProgram } from "./terminal.ts";
 
 /**
- * Puts the chats' Terminal windows in order: each stays at the corner of the screen it is nearest to, and those at one
- * corner stand one behind the other so that every title bar can be seen and clicked. Where they go is worked out here
- * ("tidy", no AppleScript in it); below that is what asks Terminal and macOS.
+ * Puts the chats' Terminal windows in order: those of one project stand together, one behind the other, the one whose
+ * task began last in front, and each project has its own place on the screen. Where they go is worked out here ("tidy"
+ * and "reorder", no AppleScript in them); below that is what asks Terminal and macOS.
  */
 
 export interface Box {
@@ -13,29 +13,31 @@ export interface Box {
   h: number;
 }
 
-export type Corner = "tl" | "tr" | "bl" | "br";
-
 export interface TidyWindow extends Box {
   id: number;
-  /** The corner it was put at the last time, when it still stands there: a long row reaches past the middle of the screen. */
-  corner?: Corner;
+  project: string;
+  /** When the task it works on now began (ms). */
+  since: number;
+  /** On the desktop that is seen now, not on another one. */
+  shown: boolean;
 }
 
 export interface Placed {
   id: number;
   x: number;
   y: number;
-  corner: Corner;
+}
+
+/** Where a project stands: the screen, and its number there (0 upper left, 1 upper right, 2 and 3 below them, and so on). */
+export interface Place {
+  screen: number;
+  slot: number;
 }
 
 /** How much of a title bar has to be free, from side to side: enough to read its start and to click it. */
 const FREE = 160;
-/** How far each window stands to the side of the one behind it. Less when there are many. */
-const ASIDE = [24, 12, 6, 2];
-/** How far the lower corners' windows move in, so that they look out from behind those of the upper corners. */
-const INSET = [0, FREE, 2 * FREE];
-
-type Groups = Map<Corner, TidyWindow[]>;
+/** How far each window stands to the right of the one behind it. Less when there are many. */
+const ASIDE = [24, 12, 6, 2, 0];
 
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
@@ -48,43 +50,90 @@ function screenOf(w: Box, screens: Box[]): number {
   return far.indexOf(Math.min(...far));
 }
 
-/** Nearest corner: the nearer side, and the nearer of top and bottom. */
-function cornerOf(w: Box, area: Box): Corner {
-  const right = area.x + area.w - (w.x + w.w) < w.x - area.x;
-  const low = area.y + area.h - (w.y + w.h) < w.y - area.y;
-  return `${low ? "b" : "t"}${right ? "r" : "l"}` as Corner;
+/** The windows of one project that stand in one row, the oldest first; "at": how far down the column (0 top, 1 bottom). */
+interface Row {
+  windows: TidyWindow[];
+  at: number;
 }
 
 /**
- * The windows of one corner (front first), one behind the other. Whichever is further in front stands lower, so the
- * title bars of those behind it are free, and further towards the middle of the screen: to the left at a right corner, to
- * the right at a left one. When one row is full another begins beside it; when there is no room for that either, they
- * stand closer than a title bar is high.
+ * How far down each window of a column stands, or null when it is not high enough for them. Each is a step lower than
+ * the one behind it, so that every title bar is free, and a project's first is two steps below the project above it.
  */
-function cascade(windows: TidyWindow[], corner: Corner, area: Box, step: number, aside: number, inset: number): Array<Placed & Box> {
-  const back = [...windows].reverse();
-  const room = area.h - Math.max(...back.map((w) => w.h));
-  const wide = area.w - Math.max(...back.map((w) => w.w));
-  let per = Math.min(back.length, Math.floor(room / step) + 1);
-  let down = step;
-  const beside = () => FREE + aside * (per - 1);
-  const rows = Math.max(1, Math.floor((wide - inset - aside * (per - 1)) / beside()) + 1);
-  if (Math.ceil(back.length / per) > rows) {
-    per = Math.ceil(back.length / rows);
-    down = Math.min(step, room / Math.max(1, per - 1));
-  }
-  const out: Array<Placed & Box> = [];
-  for (let from = 0, row = 0; from < back.length; from += per, row += 1) {
-    const those = back.slice(from, from + per);
-    // At a lower corner the whole row stands as low as it can.
-    const top = corner[0] === "t" ? area.y : Math.min(...those.map((w, k) => area.y + area.h - w.h - down * k));
-    those.forEach((w, k) => {
-      const most = area.w - w.w;
-      const inwards = Math.min(most, inset + row * beside() + aside * k);
-      out.push({ id: w.id, corner, w: w.w, h: w.h, x: Math.round(area.x + (corner[1] === "l" ? inwards : most - inwards)), y: Math.floor(top + down * k) });
-    });
+function heights(column: Row[], area: Box, step: number): number[] | null {
+  const all = column.flatMap((r) => r.windows);
+  const top: number[] = [];
+  column.forEach((r, n) => r.windows.forEach((_, k) => top.push(!top.length ? 0 : top.at(-1)! + (n && !k ? 2 : 1) * step)));
+  const low = all.map((w) => area.h - w.h);
+  for (let i = low.length - 2; i >= 0; i--) low[i] = Math.min(low[i]!, low[i + 1]! - (top[i + 1]! - top[i]!));
+  if (low.some((l, i) => l < top[i]!)) return null;
+  let first = 0;
+  return column.flatMap(({ windows, at }) => {
+    const y = Math.floor(top[first]! + at * (low[first]! - top[first]!));
+    first += windows.length;
+    return windows.map((_, k) => y + k * step);
+  });
+}
+
+/** Puts the columns side by side, or gives null when the screen is too narrow or too low. The windows furthest back come first. */
+function columns(list: Row[][], area: Box, step: number): Placed[] | null {
+  const rows = list.flat();
+  const wide = area.w - Math.max(...rows.flatMap((r) => r.windows.map((w) => w.w)));
+  const longest = Math.max(...rows.map((r) => r.windows.length)) - 1;
+  // A column covers what is behind it: the one to its left has to look out far enough.
+  const apart = (aside: number) => (list.length > 1 ? (wide - aside * longest) / (list.length - 1) : 0);
+  const aside = ASIDE.find((a) => (list.length > 1 ? apart(a) >= FREE + a * longest : wide >= a * longest));
+  if (aside === undefined) return null;
+  const out: Placed[] = [];
+  for (const [c, column] of list.entries()) {
+    const down = heights(column, area, step);
+    if (!down) return null;
+    let i = 0;
+    for (const { windows } of column) {
+      windows.forEach((w, k) => out.push({ id: w.id, x: Math.round(area.x + c * apart(aside) + k * aside), y: Math.floor(area.y + down[i++]!) }));
+    }
   }
   return out;
+}
+
+/** Fills one column after the other, project by project; only a project that is too long for a column goes on in the next. */
+function flow(projects: TidyWindow[][], area: Box, step: number): Row[][] {
+  const list: Row[][] = [];
+  const fits = (rows: TidyWindow[][]) => heights(rows.map((windows) => ({ windows, at: 0 })), area, step) !== null;
+  let column: TidyWindow[][] = [];
+  const end = () => {
+    if (column.length) list.push(column.map((windows, i) => ({ windows, at: i / Math.max(1, column.length - 1) })));
+    column = [];
+  };
+  for (const windows of projects) {
+    if (!fits([...column, windows])) end();
+    let rest = windows;
+    while (!fits([rest])) {
+      let n = rest.length - 1;
+      while (n > 1 && !fits([rest.slice(0, n)])) n -= 1;
+      column = [rest.slice(0, n)];
+      end();
+      rest = rest.slice(n);
+    }
+    column.push(rest);
+  }
+  end();
+  return list;
+}
+
+/** One desktop of one screen: up to four projects at its corners, more of them between those at the sides. */
+function arrange(projects: Array<{ slot: number; windows: TidyWindow[] }>, area: Box, title: number): Placed[] {
+  const step = title + 2;
+  const last = Math.floor(Math.max(...projects.map((p) => p.slot)) / 2);
+  const sides = [0, 1].map((side) => projects.filter((p) => p.slot % 2 === side).map(({ slot, windows }) => ({ windows, at: Math.floor(slot / 2) / Math.max(1, last) })));
+  const corners = columns(sides.map((s) => (s.length ? s : [{ windows: [], at: 0 }])), area, step);
+  if (corners) return corners;
+  // Too many for that, or the screen is small: as many columns as it takes, and closer than a title bar is high at last.
+  for (let down = step; down > 0; down--) {
+    const placed = columns(flow(projects.map((p) => p.windows), area, down), area, down);
+    if (placed) return placed;
+  }
+  return columns([[{ windows: projects.flatMap((p) => p.windows), at: 0 }]], area, 0)!;
 }
 
 /** Whether enough of a window's title bar is free of those in front of it. */
@@ -107,77 +156,97 @@ export function freeTitles(windows: Array<Box & { id: number }>, title: number):
   return windows.filter((w, i) => titleFree(w, windows.slice(0, i), title)).length;
 }
 
-/** The groups as they are; the two of a side in one, at the corner that has more; and all in one. */
-function groupings(groups: Groups, order: TidyWindow[]): Groups[] {
-  const join = (corners: Corner[], from: Groups): Groups => {
-    const there = corners.filter((c) => from.has(c));
-    if (there.length < 2) return from;
-    const most = there.reduce((a, b) => (from.get(b)!.length > from.get(a)!.length ? b : a));
-    const all = new Set(there.flatMap((c) => from.get(c)!));
-    const out = new Map([...from].filter(([c]) => !there.includes(c)));
-    return out.set(most, order.filter((w) => all.has(w)));
-  };
-  const sides = join(["tr", "br"], join(["tl", "bl"], groups));
-  return [groups, sides, join(["tl", "tr", "bl", "br"], sides)].filter((g, i, all) => all.indexOf(g) === i);
+/**
+ * Where each window goes, those furthest back first (in points from the upper left of the main screen; "screens": the part
+ * of each that the menu bar and the Dock leave free). Sizes stay. A project keeps the place it had ("before"); one that had
+ * none takes the first free one, in the order of "projects". All its windows go to one screen. Left out, so they stay where
+ * they are: windows about as high as the screen or wider than it, as a full screen one is. Windows of other desktops
+ * are arranged by themselves, as they do not cover these.
+ */
+export function tidy(windows: TidyWindow[], screens: Box[], title: number, projects: string[], before: ReadonlyMap<string, Place> = new Map()): { placed: Placed[]; places: Map<string, Place> } {
+  const places = new Map<string, Place>();
+  // Terminal makes a window as high as whole lines are: one that fills the screen can be a little lower than it.
+  const fits = (w: Box, s: Box) => w.w <= s.w && w.h + title <= s.h;
+  const free = screens.length ? windows.filter((w) => fits(w, screens[screenOf(w, screens)]!)) : [];
+  const of = (project: string) => free.filter((w) => w.project === project);
+  const there = [...new Set([...projects, ...free.map((w) => w.project)])].filter((p) => of(p).length);
+  const screen = new Map<string, number>();
+  for (const p of there) {
+    const on = of(p).map((w) => screenOf(w, screens));
+    const count = screens.map((_, n) => on.filter((o) => o === n).length);
+    const was = before.get(p)?.screen;
+    screen.set(p, was !== undefined && count[was] ? was : count.indexOf(Math.max(...count)));
+  }
+  const stays = (p: string) => before.get(p)?.screen === screen.get(p);
+  for (const p of there.filter(stays)) places.set(p, before.get(p)!);
+  for (const p of there.filter((q) => !stays(q))) {
+    const taken = [...places.values()].filter((q) => q.screen === screen.get(p)).map((q) => q.slot);
+    let slot = 0;
+    while (taken.includes(slot)) slot += 1;
+    places.set(p, { screen: screen.get(p)!, slot });
+  }
+  const placed = screens.flatMap((area, n) =>
+    [false, true].flatMap((shown) => {
+      const here = there
+        .filter((p) => screen.get(p) === n)
+        .map((p) => ({ slot: places.get(p)!.slot, windows: of(p).filter((w) => w.shown === shown && fits(w, area)).sort((a, b) => a.since - b.since || a.id - b.id) }))
+        .filter((p) => p.windows.length)
+        .sort((a, b) => a.slot - b.slot);
+      return here.length ? arrange(here, area, title) : [];
+    }),
+  );
+  return { placed, places };
 }
 
 /**
- * Where each window goes (front first, in points from the upper left of the main screen; "screens": the part of each
- * that the menu bar and the Dock leave free). Sizes and the order stay. A window that is as high or wider than that part
- * (a full screen one is) is left out: it stays where it is. The corners' rows may be in each other's way, as a
- * window further in front covers the title bars of another corner: then they are drawn in, and at last put together.
+ * The steps that bring windows into an order (front first). "at": the places they have now in the order of all of
+ * Terminal's windows. They change places among themselves only: every other window keeps its place in that order.
  */
-export function tidy(windows: TidyWindow[], screens: Box[], title: number): Placed[] {
-  if (!screens.length) return [];
-  const step = title + 2;
-  const out: Placed[] = [];
-  screens.forEach((area, n) => {
-    const here = windows.filter((w) => screenOf(w, screens) === n && w.h < area.h && w.w <= area.w);
-    if (!here.length) return;
-    const groups: Groups = new Map();
-    for (const w of here) {
-      const corner = w.corner ?? cornerOf(w, area);
-      groups.set(corner, [...(groups.get(corner) ?? []), w]);
-    }
-    const place = new Map(here.map((w, i) => [w.id, i]));
-    let best: Array<Placed & Box> = [];
-    let most = -1;
-    search: for (const grouping of groupings(groups, here)) {
-      for (const inset of INSET) {
-        for (const aside of ASIDE) {
-          const all = [...grouping].flatMap(([corner, list]) => cascade(list, corner, area, step, aside, corner[0] === "b" ? inset : 0));
-          all.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
-          const free = freeTitles(all, title);
-          if (free > most) [best, most] = [all, free];
-          if (free === here.length) break search;
-        }
-      }
-    }
-    out.push(...best.map(({ id, x, y, corner }) => ({ id, x, y, corner })));
-  });
-  return out;
+export function reorder(order: number[], at: ReadonlyMap<number, number>): Array<{ id: number; to: number }> {
+  const spots = order.map((id) => at.get(id)!).sort((a, b) => a - b);
+  if (!spots.length) return [];
+  const [first, last] = [spots[0]!, spots.at(-1)!];
+  const row = <T>(value: (n: number) => T) => Array.from({ length: last - first + 1 }, (_, i) => value(first + i));
+  const now = row((n) => order.find((id) => at.get(id) === n));
+  const goal = row((n) => (spots.includes(n) ? order[spots.indexOf(n)] : undefined));
+  const steps: Array<{ id: number; to: number }> = [];
+  const move = (id: number, to: number) => {
+    now.splice(now.indexOf(id), 1);
+    now.splice(to, 0, id);
+    steps.push({ id, to: first + to });
+  };
+  for (let i = 0; i < goal.length; ) {
+    if (now[i] === goal[i]) i += 1;
+    // Another's place: ours that stands there goes behind all of them, and gets its place later.
+    else if (goal[i] === undefined) move(now[i]!, goal.length - 1);
+    else move(goal[i]!, i);
+  }
+  return steps;
 }
 
 // ---- asking Terminal and macOS -----------------------------------------------------------------
 
 /**
- * The windows with a tab on one of the terminals (ttys) given in which a program runs, front first: id, place, size and
- * whether it is in the Dock. macOS gives a terminal's name out again, so an ended window may carry it too: not that one.
+ * The windows with a tab on one of the terminals (ttys) given in which a program runs: the place in the order of
+ * Terminal's windows (1 is in front), id, place, size, whether it is in the Dock, and those ttys. macOS gives a terminal's
+ * name out again, so an ended window may carry it too: not that one.
  */
 const READ = `on run argv
   if application "Terminal" is not running then return ""
   set found to ""
   with timeout of 5 seconds
     tell application "Terminal"
+      set n to 0
       repeat with w in windows
+        set n to n + 1
         try
-          set own to false
+          set own to ""
           repeat with b in tabs of w
-            if argv contains (tty of b) and busy of b then set own to true
+            if argv contains (tty of b) and busy of b then set own to own & " " & (tty of b)
           end repeat
-          if own then
+          if own is not "" then
             set {x1, y1, x2, y2} to bounds of w
-            set found to found & (id of w) & " " & x1 & " " & y1 & " " & (x2 - x1) & " " & (y2 - y1) & " " & (miniaturized of w) & linefeed
+            set found to found & n & " " & (id of w) & " " & x1 & " " & y1 & " " & (x2 - x1) & " " & (y2 - y1) & " " & (miniaturized of w) & own & linefeed
           end if
         end try
       end repeat
@@ -186,16 +255,26 @@ const READ = `on run argv
   return found
 end run`;
 
-/** Sets only the place: size and order stay, and no window or app comes to the front. */
+/**
+ * Sets only the places, and after "order" the places in the order of Terminal's windows: sizes stay, and Terminal does not
+ * come to the front, nor does the window that is typed in change.
+ */
 const MOVE = `on run argv
   if application "Terminal" is not running then return "0"
   set moved to 0
   with timeout of 5 seconds
     tell application "Terminal"
-      repeat with i from 1 to (count of argv) by 3
+      set i to 1
+      repeat while item i of argv is not "order"
         try
           set position of window id ((item i of argv) as integer) to {(item (i + 1) of argv) as integer, (item (i + 2) of argv) as integer}
           set moved to moved + 1
+        end try
+        set i to i + 3
+      end repeat
+      repeat with k from (i + 1) to (count of argv) by 2
+        try
+          set index of window id ((item k of argv) as integer) to ((item (k + 1) of argv) as integer)
         end try
       end repeat
     end tell
@@ -203,9 +282,13 @@ const MOVE = `on run argv
   return moved as text
 end run`;
 
-/** The free part of each screen, counted from the upper left of the main one as Terminal does, and how high a title bar is. */
+/**
+ * The free part of each screen, counted from the upper left of the main one as Terminal does, how high a title bar is, and
+ * the windows (their ids) on the desktops that are seen now. Only their numbers are read, which macOS asks nothing for.
+ */
 const SCREENS = `function run() {
   ObjC.import("AppKit");
+  ObjC.import("CoreGraphics");
   const all = $.NSScreen.screens, screens = [];
   const main = all.objectAtIndex(0).frame;
   for (let i = 0; i < all.count; i++) {
@@ -213,11 +296,22 @@ const SCREENS = `function run() {
     screens.push({ x: v.origin.x, y: main.size.height - v.origin.y - v.size.height, w: v.size.width, h: v.size.height });
   }
   const title = $.NSWindow.frameRectForContentRectStyleMask($.NSMakeRect(0, 0, 500, 500), 15).size.height - 500;
-  return JSON.stringify({ screens, title });
+  const seen = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)));
+  return JSON.stringify({ screens, title, shown: seen.map((w) => w.kCGWindowNumber) });
 }`;
 
+/** A window as Terminal and macOS tell of it. */
+export interface MacWindow extends Box {
+  id: number;
+  /** Its place in the order of Terminal's windows: 1 is in front. Known for the desktop that is seen only. */
+  at: number;
+  inDock: boolean;
+  shown: boolean;
+  ttys: string[];
+}
+
 export interface OnScreen {
-  windows: Array<TidyWindow & { inDock: boolean }>;
+  windows: MacWindow[];
   screens: Box[];
   title: number;
 }
@@ -226,17 +320,23 @@ export interface OnScreen {
 export interface TidyMac {
   read(ttys: string[], waitMs: number): Promise<OnScreen>;
   /** Gives how many were moved: a window may have been closed meanwhile. */
-  move(placed: Placed[]): Promise<number>;
+  move(placed: Placed[], order: ReturnType<typeof reorder>): Promise<number>;
 }
 
 export const tidyMac = (run: typeof runProgram = runProgram): TidyMac => ({
   read: async (ttys, waitMs) => {
-    const [list, screens] = await Promise.all([run("osascript", ["-e", READ, ...ttys], waitMs), run("osascript", ["-l", "JavaScript", "-e", SCREENS], 10_000)]);
+    const [list, mac] = await Promise.all([run("osascript", ["-e", READ, ...ttys], waitMs), run("osascript", ["-l", "JavaScript", "-e", SCREENS], 10_000)]);
+    const { screens, title, shown } = JSON.parse(mac) as { screens: Box[]; title: number; shown: number[] };
     const windows = list.split("\n").flatMap((line) => {
-      const m = /^(\d+) (-?\d+) (-?\d+) (\d+) (\d+) (true|false)$/.exec(line.trim());
-      return m ? [{ id: Number(m[1]), x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]), inDock: m[6] === "true" }] : [];
+      const m = /^(\d+) (\d+) (-?\d+) (-?\d+) (\d+) (\d+) (true|false)((?: \S+)+)$/.exec(line.trim());
+      if (!m) return [];
+      const [at, id, x, y, w, h] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+      return [{ at, id, x, y, w, h, inDock: m[7] === "true", shown: shown.includes(id), ttys: m[8]!.trim().split(" ") }];
     });
-    return { windows, ...(JSON.parse(screens) as { screens: Box[]; title: number }) };
+    return { windows, screens, title };
   },
-  move: async (placed) => Number.parseInt(await run("osascript", ["-e", MOVE, ...placed.flatMap((p) => [p.id, p.x, p.y].map(String))], 15_000), 10) || 0,
+  move: async (placed, order) => {
+    const args = [...placed.flatMap((p) => [p.id, p.x, p.y]), "order", ...order.flatMap((o) => [o.id, o.to])].map(String);
+    return Number.parseInt(await run("osascript", ["-e", MOVE, ...args], 15_000), 10) || 0;
+  },
 });
