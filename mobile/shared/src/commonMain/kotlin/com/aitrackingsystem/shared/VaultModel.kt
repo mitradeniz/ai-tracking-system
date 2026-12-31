@@ -505,7 +505,7 @@ class VaultModel(
     } ?: false
 
     /**
-     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for exactly this place, was changed
+     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for this place, was changed
      * meanwhile, or the person said no. Without "password" only the account is asked for, and opening the vault was the question.
      */
     suspend fun fill(item: String, ver: String, place: FillPlace, password: Boolean): Filled? = doing {
@@ -518,6 +518,24 @@ class VaultModel(
         val key = partKey(item, p, Confirm.Vault(VaultStep.Fill, text.title, where = place.name))
         still(u)
         Filled(text.account, secret(item, p, key).secret)
+    }
+
+    /**
+     * Keeps what the person typed into a form of a page or an app: as a new item for that place, or as the new password of the item "over" (its id
+     * and version), which has to be for that place. The one before it stays beside it. Null: nothing was written.
+     */
+    suspend fun keep(typed: Typed, account: String, title: String, over: Pair<String, String>? = null): KeptAs? = doing {
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val password = mapOf(SecretKind.Password to VaultSecret(typed.password))
+        val place = typed.place
+        if (over == null) {
+            val sites = if (place is FillPlace.Site) listOf("https://${place.host}") else emptyList()
+            write(VaultDraft(null, null, title.ifBlank { place.name }, account, sites, emptyList(), password, if (place is FillPlace.App) listOf(place.ids.last()) else emptyList()))
+            KeptAs.New
+        } else {
+            val text = fitting(place, over.first, over.second, u).second
+            if (write(VaultDraft(over.first, over.second, text.title, account.ifBlank { text.account }, text.sites, text.tags, password), unlessSame = true)) KeptAs.Changed else KeptAs.Same
+        }
     }
 
     fun hideShown() = _view.update { it.copy(shown = null) }
@@ -597,7 +615,8 @@ class VaultModel(
         true
     } ?: false
 
-    private suspend fun write(draft: VaultDraft) {
+    /** False: with "unlessSame", the item has this password and account already, and nothing was written. */
+    private suspend fun write(draft: VaultDraft, unlessSame: Boolean = false): Boolean {
         mayWrite()
         val u = ensureOpen()
         val now = clock()
@@ -612,6 +631,7 @@ class VaultModel(
             // The password it takes the place of is kept beside it: a site may not have taken the new one.
             val earlier = if (kind != SecretKind.Password || before == null) emptyList() else {
                 val s = _view.value.shown?.takeIf { it.part == before.id }?.secret ?: secret(item, before, partKey(item, before, Confirm.Vault(VaultStep.Keep, titleOf(was.ver, u).title)))
+                if (unlessSame && s.secret == secret.secret && titleOf(was.ver, u).account == draft.account.trim()) return false
                 (listOf(OldSecret(s.secret, now)) + s.old).take(VaultSecret.OLD)
             }
             parts += writer.part(book.newest, item, m.kid, kind.word, secret.copy(at = now, old = earlier).json(kind.word))
@@ -626,6 +646,7 @@ class VaultModel(
         if (chats != null) askable(item, text.title, u)
         val body = VaultItem(1, item, title(item, u, text), SecretKind.entries.mapNotNull { k -> parts.find { it.kind == k.word } }, services.mapNotNull { card(item, it, text, parts) })
         commit(listOf(entry(item, if (draft.item == null) emptyList() else book.open(item).map { it.ver }, body)), Confirm.Vault(VaultStep.Save, text.title))
+        return true
     }
 
     /**
@@ -1219,16 +1240,16 @@ class VaultModel(
         return q to (service()?.takeIf { it.kid == q.from } ?: throw NoticeException(Say.VaultAskGone))
     }
 
-    /** The one body that counts of an item that is for exactly this page; anything else is not filled in, nor written over from there. */
-    private fun fitting(q: BrowserAsk, item: String, ver: String, u: Unlocked): Pair<VaultItem, VaultText> {
+    /** The one body that counts of an item that is for this place (isFor); anything else is not filled in, nor written over from there. */
+    private fun fitting(place: FillPlace, item: String, ver: String, u: Unlocked): Pair<VaultItem, VaultText> {
         val e = book.counting(item).singleOrNull()?.takeIf { it.ver == ver && item != note.trial } ?: throw NoticeException(Say.VaultChanged)
         val text = titleOf(e.ver, u)
-        if (!text.isFor(q.place)) throw NoticeException(Say.VaultChanged)
+        if (!text.isFor(place)) throw NoticeException(Say.VaultChanged)
         return (body(e.ver) ?: throw NoticeException(Say.VaultBroken)) to text
     }
 
     /**
-     * Sends the account and password of an item into the one form that asked. Only of an item for exactly its address, and only with the vault
+     * Sends the account and password of an item into the one form that asked. Only of an item for its address, and only with the vault
      * open: the person has seen what goes. "code": the one-time code of the moment too, which takes a confirmation of its own; what makes the
      * codes stays here.
      */
@@ -1236,7 +1257,7 @@ class VaultModel(
         mayWrite()
         val u = unlocked ?: throw NoticeException(Say.VaultLocked)
         val (q, to) = wanted<BrowserAsk.Form>(req)
-        val (b, text) = fitting(q, item, ver, u)
+        val (b, text) = fitting(q.place, item, ver, u)
         fun part(kind: SecretKind) = b.parts.find { it.kind == kind.word } ?: throw NoticeException(Say.VaultChanged)
         val password = part(SecretKind.Password)
         val maker = if (!code) null else part(SecretKind.Code).let { p -> secret(item, p, partKey(item, p, Confirm.Vault(VaultStep.FillCode, text.title, where = q.host, code = q.code))) }?.let { Totp.of(it.secret, it.digits, it.period) ?: throw NoticeException(Say.VaultBroken) }
@@ -1277,7 +1298,7 @@ class VaultModel(
 
     /**
      * Keeps the offer that was opened: as a new item with this title, or as the new password of the item "over" (its id and version), which
-     * has to be for exactly this address. The one before it stays beside it. Then the service hears that it is done.
+     * has to be for this address. The one before it stays beside it. Then the service hears that it is done.
      */
     suspend fun keepOffer(req: String, title: String, over: Pair<String, String>? = null): Boolean = doing {
         val u = unlocked ?: throw NoticeException(Say.VaultLocked)
@@ -1287,7 +1308,7 @@ class VaultModel(
         write(
             if (over == null) VaultDraft(null, null, title.ifBlank { q.host }, login.account, listOf("https://${q.host}"), emptyList(), password)
             // The password belongs to the account that was typed with it.
-            else fitting(q, over.first, over.second, u).second.let { VaultDraft(over.first, over.second, it.title, login.account.ifEmpty { it.account }, it.sites, it.tags, password) },
+            else fitting(q.place, over.first, over.second, u).second.let { VaultDraft(over.first, over.second, it.title, login.account.ifEmpty { it.account }, it.sites, it.tags, password) },
         )
         // From here on it is kept, whatever the service says: it is not asked for once more.
         over(req)

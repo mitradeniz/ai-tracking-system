@@ -36,7 +36,7 @@ class VersionTest {
     @Test
     fun whatIsForTryingIsNotInARelease() {
         val main = File(mobile, "androidApp/src/main/AndroidManifest.xml").readText()
-        assertEquals(listOf(".MainActivity", ".FillActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
+        assertEquals(listOf(".MainActivity", ".FillActivity", ".KeepActivity"), Regex("<activity\\s+android:name=\"([^\"]+)\"").findAll(main).map { it.groupValues[1] }.toList())
         val outside = Regex("<(activity|service|receiver|provider)\\s[^>]*android:exported=\"true\"[^>]*>").findAll(main).map { it.value }.toList()
         assertEquals(Regex("android:exported=\"true\"").findAll(main).count(), outside.size)
         assertEquals(listOf(".MainActivity", ".VaultFiller"), outside.map { Regex("android:name=\"([^\"]+)\"").find(it)!!.groupValues[1] }, "only the app's own screen can be started from outside")
@@ -56,7 +56,8 @@ class VersionTest {
     fun noRealAddressStandsInTheApp() {
         // "http://sn" is no address: LastPass writes it for a note.
         val general = Regex("sn|([\\w.-]+\\.)?example(\\.com|\\.org|\\.net)?|localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|schemas\\.android\\.com")
-        val files = listOf("androidApp/src", "composeApp/src", "shared/src", "iosApp/iosApp").flatMap { File(mobile, it).walk().filter { f -> f.extension in setOf("kt", "xml", "swift") && "Test" !in f.path } }
+        val files = listOf("androidApp/src", "composeApp/src", "shared/src", "iosApp/iosApp").flatMap { File(mobile, it).walk().filter { f -> f.extension in setOf("kt", "xml", "swift") && "Test" !in f.path && f.name != "SuffixList.kt" } }
+        // That one is a public list of endings, with the address of its licence and of where it is from.
         assertTrue(files.size > 40)
         for (f in files) {
             val text = f.readText()

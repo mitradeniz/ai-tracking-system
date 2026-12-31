@@ -12,7 +12,7 @@ sealed interface FillPlace {
     /** A page, by the name of its site as a browser says it that is known not to make it up. */
     data class Site(val host: String, override val app: String) : FillPlace { override val name get() = host }
 
-    /** An app, by the keys that its package is or was signed with, each as in [appIn]. */
+    /** An app, by the keys that its package is or was signed with, each as in [appIn]; the one of now last. */
     data class App(override val app: String, val ids: Set<String>) : FillPlace { override val name get() = app }
 }
 
@@ -20,15 +20,34 @@ sealed interface FillPlace {
 internal fun siteIn(address: String): String? = FILLED.matchEntire(address.trim())?.groupValues?.get(1)?.lowercase()?.takeIf(::isHost)
 private val FILLED = Regex("https://([A-Za-z0-9.-]+)(?:[/?#].*)?", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
-/** Whether it is for exactly this place: "www.shop.example.com" and "shop.example.com" are two, and so are an app and one that is signed by somebody else. */
+/**
+ * Whether it is for this place. A page: of exactly its site, or of another one of the same domain ([near]). An app: package and signing key are the
+ * same; one that somebody else signed is another.
+ */
 fun VaultText.isFor(place: FillPlace): Boolean = when (place) {
-    is FillPlace.Site -> sites.any { siteIn(it) == place.host }
+    is FillPlace.Site -> isExactly(place) || near(place) != null
     is FillPlace.App -> apps.any { a -> appIn(a)?.let { it in place.ids } == true }
 }
 
-/** The items for this place. One that two phones changed at once is not there until the person chose, and never the trial of the recovery. */
+private fun VaultText.isExactly(place: FillPlace.Site) = sites.any { siteIn(it) == place.host }
+
+/**
+ * The item's own address when it is not this page's, but one of the same domain, as "www.shop.example" is for "login.shop.example": then the person
+ * has to see both. Null: it is for exactly this place, or not for it at all.
+ */
+fun VaultText.near(place: FillPlace): String? {
+    if (place !is FillPlace.Site || isExactly(place)) return null
+    val domain = domainOf(place.host) ?: return null
+    return sites.firstNotNullOfOrNull { a -> siteIn(a)?.takeIf { domainOf(it) == domain } }
+}
+
+/**
+ * The items for this place, those for exactly it first. One that two phones changed at once is not there until the person chose, and never the
+ * trial of the recovery.
+ */
 fun List<VaultEntry>.isFor(place: FillPlace, password: Boolean): List<VaultEntry> =
     filter { e -> !e.conflict && !e.trial && e.text.isFor(place) && if (password) SecretKind.Password in e.sides.single().parts else e.text.account.isNotEmpty() }
+        .sortedBy { it.text.near(place) != null }
 
 /** What goes into the form. "password" is null when the form asks for the account only. */
 class Filled(val account: String, val password: String?) { override fun toString() = "Filled" }
@@ -36,9 +55,9 @@ class Filled(val account: String, val password: String?) { override fun toString
 /**
  * A field of a form, as the system tells of it. "site": scheme and host of the page it is on; null: it is the app's own. "own": the browser said the
  * site of this very field, not only of the page around it. "hints": what the form itself says it is for, in small letters. "secret": what is typed
- * there is not shown. "seen": it is on the screen and takes text.
+ * there is not shown. "named": what else the form calls it, in small letters. "seen": it is on the screen and takes text.
  */
-data class FormField<T>(val id: T, val site: Pair<String?, String>? = null, val own: Boolean = false, val hints: Set<String> = emptySet(), val secret: Boolean = false, val seen: Boolean = true, val focused: Boolean = false)
+data class FormField<T>(val id: T, val site: Pair<String?, String>? = null, val own: Boolean = false, val hints: Set<String> = emptySet(), val secret: Boolean = false, val seen: Boolean = true, val focused: Boolean = false, val named: String = "")
 
 /** The fields to fill in; one of them at least. */
 data class FormWants<T>(val account: T?, val password: T?)
@@ -61,7 +80,7 @@ fun <T> wantsOf(all: List<FormField<T>>, page: Boolean): FormWants<T>? {
     val fields = all.filter { it.seen }
     val at = fields.indexOfFirst { it.focused }
     if (at < 0) return null
-    fun other(f: FormField<T>) = f.hints.any { it.isElse() }
+    fun other(f: FormField<T>) = f.hints.any { it.isElse() } || f.isCode()
     // On a page only a field that hides what is in it: a hint alone could have the password stand there for all to read.
     fun password(f: FormField<T>) = !other(f) && (f.secret || !page && f.hints.any { it in PASSWORDS })
     fun account(f: FormField<T>) = !f.secret && !other(f) && f.hints.any { it in ACCOUNTS }
