@@ -905,7 +905,8 @@ it away on both. A reader leaves out an entry whose `id` is not that of its word
 | `person` | the person, in the app |
 
 When both computers have the note, the one with more of this stays with the higher `n`, whichever that came from. So a manager that writes the same words by itself, on a computer that had not
-heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full. With the same `n` the greater `by` counts, then the earlier `at`.
+heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full. With the same `n` the greater `by` counts, then the earlier `at`, then the smaller `text` (it may differ in capitals).
+A computer that wrote the lesser one later keeps it, with its higher `n`, until it hears back from the other one, which put the two together: a computer that changed something by what it heard writes its own document anew.
 As before, a message without the fingerprint drops only notes marked `phone`, and the manager drops one of the person only when they ask for it.
 
 **Taken away** is `v: null` with its own `n`: an older record does not bring a note back, nor does a computer that was off. The newest 300 are kept.
@@ -920,6 +921,7 @@ came from another computer, and that one that speaks of a right is no reason for
 **What it left for the person.** `left` has the task, what the manager wrote (`message`, cleaned, at most 500 characters), whether that was after a message without the fingerprint (`everyday`), and `event`: the last event of the task that is
 not a note. It counts while that is still the last one on the reader's board, as events have the same `id` everywhere: once the chat reports again or the person answers, it is about nothing any more, and nobody has to take it away. A computer writes only the ones that count on its own board, at most 100.
 What only the settings of a computer refused its manager is not told: those of the other one say what may be done there.
+With the same `n` the greater one of `event`, `message`, `everyday` (marked before not marked) and `at` counts, in this order, on every computer; for `project` it is `texts`, then `at`.
 The other computers show it to the person as left for them, also where the manager is off. A manager that takes the project over leaves such a task alone, until
 something changes there, the person asks it about the task, or they change what it may do on that computer.
 `project` is what its last look left that is about no task, at most 3 texts: the look that ended last, on whichever computer, takes the place of the one before.

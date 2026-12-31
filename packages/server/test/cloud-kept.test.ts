@@ -251,6 +251,26 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
     expect([one, two].map((c) => state(c).notes.find((n) => n.text.startsWith("Approve"))!.everyday)).toEqual([true, true]);
   });
 
+  it("the same words, written there later without a connection: the mark of a phone reaches that computer without anybody doing anything", { timeout: 120_000 }, async () => {
+    await both("Later");
+    lines[1]!.state.mode = "down";
+    lines[1]!.cut();
+    await until(() => two.app!.cloud!.status().connected === false, 20_000);
+    // As a look of the manager keeps them, on each.
+    type Inside = { keeps: (key: string) => { add: (text: string, by: string, here: boolean) => boolean }; persist: (key: string) => void; told: (key: string) => void };
+    for (const [c, by] of [[one, "phone"], [two, "manager"]] as const) {
+      const s = c.app!.supervisor as unknown as Inside;
+      s.keeps(c.key).add("Agent C writes the docs", by, false);
+      s.persist(c.key);
+      s.told(c.key);
+      await pause(20);
+    }
+    const marks = () => [one, two].map((c) => state(c).notes.map((n) => n.everyday === true));
+    expect(marks()).toEqual([[true], [false]]);
+    lines[1]!.state.mode = "pass";
+    await until(() => JSON.stringify(marks()) === "[[true],[true]]", 30_000);
+  });
+
   it("without a connection each goes on, and once it is back both have the same 20", { timeout: 120_000 }, async () => {
     await both("Apart");
     one.app!.supervisor.addNote(one.key, "Taken away on one, kept again on the other");

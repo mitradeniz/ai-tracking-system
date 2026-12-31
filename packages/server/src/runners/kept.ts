@@ -51,6 +51,13 @@ interface Note extends NoteSaid {
 /** "there": the manager on another computer left it. "again": the manager here may look at it all the same. */
 type Left = LeftMark & { there?: boolean; again?: boolean };
 
+/**
+ * With the same number, on two computers: the greater of these counts. All that is told is in it, or each would keep its
+ * own for good; the mark of a phone, which only takes rights away, before none.
+ */
+const leftPrint = ({ v }: { v: LeftSaid }) => JSON.stringify([v.event, v.message, v.everyday === true, v.at]);
+const projectPrint = (p: ProjectLeft) => JSON.stringify([p.texts, p.at]);
+
 /** Taken away: so many are kept. */
 const MAX_GONE = 300;
 
@@ -250,9 +257,9 @@ export class KeptByManager {
     for (const m of said.notes) this.takeNote(m);
     this.notes.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     this.makeRoom();
-    for (const m of said.left) if (leftCounts(m, this.left.get(m.task), (x) => JSON.stringify([x.v.event, x.v.message]))) this.left.set(m.task, { ...m, there: true });
+    for (const m of said.left) if (leftCounts(m, this.left.get(m.task), leftPrint)) this.left.set(m.task, { ...m, there: true });
     this.fewLeft();
-    if (said.project && leftCounts<ProjectLeft>(said.project, this.project, (x) => JSON.stringify(x.texts))) this.project = { ...said.project, there: true };
+    if (said.project && leftCounts<ProjectLeft>(said.project, this.project, projectPrint)) this.project = { ...said.project, there: true };
     return { notes: this.told() !== before.notes, left: JSON.stringify([[...this.left.values()], this.project]) !== before.left };
   }
 

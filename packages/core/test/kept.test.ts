@@ -23,7 +23,7 @@ describe("which note counts", () => {
   });
 
   it("two computers come to the same, whatever they knew and in whichever order they hear of it", () => {
-    const all = [mark(10, null), mark(20, null), ...NOTE_BY.flatMap((by, i) => [mark(10, said(by, i)), mark(20, said(by, 9 - i)), mark(20, said(by, i))])];
+    const all = [mark(10, null), mark(20, null), ...NOTE_BY.flatMap((by, i) => [mark(10, said(by, i)), mark(20, said(by, 9 - i)), mark(20, said(by, i)), mark(20, said(by, i, "PR WORK goes to A"))])];
     for (const a of all) {
       for (const b of all) {
         let [one, two] = [a, b];
