@@ -83,7 +83,7 @@ class OpeningTest {
         assertNull(opening, "once")
         // On the way back is the eye.
         s.activity.onBackPressedDispatcher.onBackPressed()
-        s.waitFor("the eye's page") { "Landing" !in s.texts() && s.texts().any { "6 requests wait for you" in it } }
+        s.waitFor("the eye's page") { "Prices of Shop" !in s.texts() && "6 requests wait for you" in s.texts() }
     }
 
     /** The app was closed: the notification is tapped before anything was read. */

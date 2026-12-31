@@ -1,20 +1,34 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Biometry
@@ -32,15 +46,15 @@ import com.aitrackingsystem.shared.parts
 import com.aitrackingsystem.shared.plainLine
 import org.jetbrains.compose.resources.StringResource
 
-/** What waits for the person, on the eye's screen: answered here, or a step away from its task. */
+/** What waits for the person, whole: answered here, or a touch away from its task. */
 @Composable
 fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk) {
     val c = Look.current.colors
-    val task = view.board?.tasks?.find { it.id == waiting.task }
+    val task = view.taskOf(waiting)
     // More than one project: which one it is about.
     val project = if (state.projects.size > 1) view.shownName() else null
     if (waiting.kind == WaitingKind.SignIn) return SignInCard(view, waiting, task, project, state, desk)
-    Panel(edge = c.warn) {
+    Panel(opens(view, task, desk), edge = c.warn) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 project?.let { Small(it) }
@@ -52,17 +66,114 @@ fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk)
         if (waiting.question == null) task?.let { Text(it.title, color = c.strong, fontSize = 16.sp) }
         Said(waiting)
         Choices(view, waiting, task, state, desk)
-        // One below the other when both do not fit, as in large type.
-        FlowRow(Modifier.fillMaxWidth(), if (task?.can("task.handBack") == true) Arrangement.SpaceBetween else Arrangement.End) {
-            if (task?.can("task.handBack") == true) PlainButton(stringResource(Res.string.task_hand_back), enabled = free(view, waiting, "task.handBack", state)) { desk.act(view.id, waiting.task, "task.handBack") }
-            if (task != null) PlainButton(stringResource(Res.string.task_open)) { desk.open(view.id, waiting.task) }
+        WayOn(view, waiting, task, state, desk)
+    }
+}
+
+internal fun ProjectView.taskOf(w: Waiting): BoardTask? = board?.tasks?.find { it.id == w.task }
+
+/** The whole card leads to its task, where the rest of what can be done stands. */
+@Composable
+private fun opens(view: ProjectView, task: BoardTask?, desk: Desk): Modifier =
+    if (task == null) Modifier else Modifier.clickable(onClickLabel = stringResource(Res.string.task_open)) { desk.open(view.id, task.id) }
+
+/** Where nothing can be picked: a button to the page where it is answered, or read. */
+@Composable
+private fun WayOn(view: ProjectView, w: Waiting, task: BoardTask?, state: UiState, desk: Desk) {
+    if (task == null || w.offers(task, state.strong) || w.id in state.answered) return
+    val answers = w.choices.isEmpty() && w.text && task.can("task.answer")
+    LineButton(stringResource(if (answers) Res.string.task_answer else Res.string.task_open), Modifier.fillMaxWidth(), edge = Look.current.colors.main) { desk.open(view.id, task.id) }
+}
+
+/** How low the card may get: this many lines of the question stay. */
+private const val LEAST_LINES = 2
+
+/**
+ * The first of them on the eye's screen. It gets no higher than there is room for: the detail gives way, then the question's end,
+ * never the options; its page has all of it. What gives a right is not cut: it is all read before it is answered.
+ */
+@Composable
+internal fun FirstCard(view: ProjectView, w: Waiting, state: UiState, desk: Desk) {
+    val task = view.taskOf(w)
+    if (w.exact) return WaitingCard(view, w, state, desk)
+    val c = Look.current.colors
+    val about = if (state.projects.size > 1) view.shownName() else w.task
+    val detail = if (w.question == null) null else w.detail
+    // In large type the options need the room.
+    val short = detail?.takeIf { wide }
+    val line = with(LocalDensity.current) { (16.sp * 1.4f).roundToPx() }
+    Panel(opens(view, task, desk), edge = c.warn, padding = PaddingValues(14.dp)) {
+        Layout({
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                Small("$about · ${asker(view, w)}", Modifier.weight(1f), lines = if (wide) 1 else 2)
+                Small(age(w.since))
+            }
+            Text(w.question?.let { w.line(reasonText(it)) } ?: task?.title ?: stringResource(whatWords(w.kind)), color = c.strong, fontSize = 16.sp, lineHeight = 1.4.em, fontWeight = FontWeight.Medium, overflow = TextOverflow.Ellipsis)
+            // Without the chat's own words: what is to be done with it.
+            val told = short?.let { w.line(it) } ?: if (w.question == null && task != null) stringResource(whatWords(w.kind)) else null
+            if (told == null) Spacer(Modifier) else Text(told, color = c.soft, fontSize = 14.sp, lineHeight = 1.4.em, overflow = TextOverflow.Ellipsis)
+            Small(stringResource(Res.string.waits_read), color = c.strong)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choices(view, w, task, state, desk)
+                WayOn(view, w, task, state, desk)
+            }
+        }, measurePolicy = CardPolicy(line, left = (detail != null && short == null) || Part.Note in w.parts()))
+    }
+}
+
+/**
+ * A line about it, the question, its detail, the words that there is more to read, and what is touched. "line": how high one of the
+ * question's is. "left": something is not here however much room there is.
+ */
+private class CardPolicy(private val line: Int, private val left: Boolean) : MeasurePolicy {
+    private fun Density.gap() = 8.dp.roundToPx()
+
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val width = constraints.maxWidth
+        val free = Constraints(maxWidth = width)
+        val (about, question, detail, read, touch) = measurables
+        val top = about.measure(free)
+        val end = touch.measure(free)
+        val asks = question.maxIntrinsicHeight(width)
+        val more = detail.maxIntrinsicHeight(width)
+        val room = if (constraints.hasBoundedHeight) constraints.maxHeight - top.height - end.height - 2 * gap() else Int.MAX_VALUE
+        // Whatever is cut, or not here at all, is said to be there.
+        val says = if (left || asks + (if (more > 0) more + gap() else 0) > room) read.measure(free) else null
+        val texts = room - (says?.let { it.height + gap() } ?: 0)
+        // Whole lines, so that none is cut through its middle.
+        val asked = question.measure(Constraints(maxWidth = width, maxHeight = if (asks <= texts) asks else maxOf(texts / line, LEAST_LINES) * line))
+        val rest = texts - asked.height - gap()
+        val lines = if (rest >= more) more else rest / line * line
+        val told = if (more == 0 || lines <= 0 || asked.height < asks) null else detail.measure(Constraints(maxWidth = width, maxHeight = lines))
+        val parts = listOfNotNull(top, asked, told, says, end)
+        val height = parts.sumOf { it.height } + gap() * (parts.size - 1)
+        return layout(width, height) {
+            var y = 0
+            for (p in parts) {
+                p.placeRelative(0, y)
+                y += p.height + gap()
+            }
         }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+        val (about, question, detail, read, touch) = measurables
+        val asks = question.maxIntrinsicHeight(width)
+        val less = left || asks > LEAST_LINES * line || detail.maxIntrinsicHeight(width) > 0
+        return about.maxIntrinsicHeight(width) + minOf(asks, LEAST_LINES * line) + touch.maxIntrinsicHeight(width) + 2 * gap() + if (less) read.maxIntrinsicHeight(width) + gap() else 0
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+        val (about, question, detail, read, touch) = measurables
+        val more = detail.maxIntrinsicHeight(width)
+        return listOfNotNull(about, question, touch).sumOf { it.maxIntrinsicHeight(width) } + 2 * gap() +
+            (if (more > 0) more + gap() else 0) + if (left) read.maxIntrinsicHeight(width) + gap() else 0
     }
 }
 
 /** Nothing on the phone helps but bringing the window to the front, so it takes less room. */
 @Composable
-private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, project: String?, state: UiState, desk: Desk) = Panel(edge = Look.current.colors.warn, padding = PaddingValues(16.dp, 12.dp, 12.dp, 12.dp)) {
+private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, project: String?, state: UiState, desk: Desk) = Panel(opens(view, task, desk), edge = Look.current.colors.warn, padding = PaddingValues(16.dp, 12.dp, 12.dp, 12.dp)) {
     val c = Look.current.colors
     val words = @Composable { m: Modifier ->
         Column(m, Arrangement.spacedBy(2.dp)) {
@@ -96,7 +207,7 @@ fun WaitingPanel(view: ProjectView, waiting: Waiting, task: BoardTask, state: Ui
 }
 
 @Composable
-private fun asker(view: ProjectView, w: Waiting): String {
+internal fun asker(view: ProjectView, w: Waiting): String {
     val who = view.board?.chat(w.agent) ?: stringResource(Res.string.ask_someone)
     return stringResource(askWords(w.kind), who)
 }
@@ -165,16 +276,17 @@ private fun Question(w: Waiting) {
 private fun free(view: ProjectView, w: Waiting, action: String, state: UiState) =
     state.reaches(view.id) && w.id !in state.busy && w.id !in state.answered && busyKey(view.id, w.task, action) !in state.busy
 
+/** Its options are buttons on this phone. What gives a right is offered only with the key the computers take it from. */
+internal fun Waiting.offers(task: BoardTask?, key: StrongView?): Boolean = choices.isNotEmpty() && task?.can("task.answer") == true && (!strong || key?.on == true)
+
 /** The options: buttons when this phone may pick one, else what they are and where it is answered. */
 @Composable
 private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiState, desk: Desk) {
     val c = Look.current.colors
     if (w.id in state.answered) return Small(stringResource(Res.string.answer_taken), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.strong)
     val label = @Composable { x: Choice -> if (x.approve) stringResource(Res.string.choice_approve) else x.label }
-    val answers = task?.can("task.answer") == true
-    // What gives a right is offered here only with the key the computers take it from.
     val finger = w.strong && state.strong?.on == true
-    if (w.choices.isNotEmpty() && answers && (!w.strong || finger)) {
+    if (w.offers(task, state.strong)) {
         val recommended = stringResource(Res.string.choice_recommended)
         val button = @Composable { i: Int, m: Modifier ->
             val x = w.choices[i]

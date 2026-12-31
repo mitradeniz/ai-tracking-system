@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -71,8 +72,8 @@ fun Title(text: String, size: TextUnit, modifier: Modifier = Modifier, align: Te
     Text(text, modifier.semantics { heading() }, color = Look.current.colors.strong, fontSize = size, fontWeight = FontWeight.Bold, textAlign = align, lineHeight = 1.2.em)
 
 @Composable
-fun Small(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.soft, align: TextAlign? = null) =
-    Text(text, modifier, color = color, fontSize = 13.sp, textAlign = align)
+fun Small(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.soft, align: TextAlign? = null, lines: Int = Int.MAX_VALUE) =
+    Text(text, modifier, color = color, fontSize = 13.sp, textAlign = align, maxLines = lines, overflow = if (lines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis)
 
 /** A device's code. A screen reader spells it; in large type it breaks between its fours. */
 @Composable

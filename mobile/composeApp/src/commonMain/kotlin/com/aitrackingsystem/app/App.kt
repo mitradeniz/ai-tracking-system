@@ -77,7 +77,7 @@ import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
+enum class Place { Home, Waiting, Projects, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -141,7 +141,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     /** The way here; the eye is always at its start. */
     var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
-    /** The request that a notification was tapped for: its page goes to it when it is there. Whoever went elsewhere is not taken to it later. */
+    /** What of all that waits was touched on the eye's screen, or the request that a notification was tapped for: its page goes to it when it is there. Whoever went elsewhere is not taken to it later. */
     var sought by rememberSaveable { mutableStateOf<String?>(null) }
     fun go(to: Place) {
         sought = null
@@ -149,8 +149,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
             Place.Home -> listOf(Place.Home)
             Place.Projects -> listOf(Place.Home, Place.Projects)
             Place.Project -> listOf(Place.Home, Place.Projects, Place.Project)
-            // The way back is the one the person came: the eye or the board.
-            Place.Task -> (if (here == Place.Home) way else listOf(Place.Home, Place.Projects, Place.Project)) + Place.Task
+            // The way back is the one the person came: the eye, what waits, or the board.
+            Place.Task -> (if (here == Place.Home || here == Place.Waiting) way else listOf(Place.Home, Place.Projects, Place.Project)) + Place.Task
             else -> way.filter { it != to } + to
         }
     }
@@ -192,7 +192,10 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
         }
     }
     val scope = rememberCoroutineScope()
-    val desk = Desk(model, drafts, scope, ::go, open = { p, t -> model.select(p); task = t; go(Place.Task) }, stop = { stopping = ArrayList(it) })
+    val desk = Desk(model, drafts, scope, ::go, open = { p, t -> model.select(p); task = t; go(Place.Task) }, stop = { stopping = ArrayList(it) }, seek = {
+        go(Place.Waiting)
+        sought = it
+    })
     if (stopping.isNotEmpty()) StopSheet(state, stopping, { stopping = emptyList() }) { scope.launch { model.stopAll(it) } }
     SystemBack(way.size > 1) { back() }
     // The one that was opened last, else the first: the manager's screen is always some project's.
@@ -215,6 +218,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
         Box(Modifier.weight(1f)) {
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
+                Place.Waiting -> WaitingScreen(state, desk, sought) { sought = null }
                 Place.Projects -> ProjectsScreen(state, desk)
                 // One that was opened and is gone does not leave its place to another project.
                 Place.Project -> if (project != null && (state.selected == null || project.id == state.selected)) page(project) else ProjectsScreen(state, desk)
@@ -247,7 +251,8 @@ private fun AwayLine(state: UiState) = Row(Modifier.fillMaxWidth().background(Lo
     Small(if (seen == null) stringResource(Res.string.away_line_never) else stringResource(Res.string.away_line, clockText(seen)), color = Look.current.colors.strong)
 }
 
-/** The screens that belong to the projects, and to the settings: their place in the bar is the chosen one there too. */
+/** The screens that belong to the eye, to the projects, and to the settings: their place in the bar is the chosen one there too. */
+private val OF_EYE = setOf(Place.Home, Place.Waiting)
 private val OF_PROJECTS = setOf(Place.Projects, Place.Project, Place.Task, Place.Info, Place.Access)
 private val OF_SETTINGS = setOf(Place.Settings, Place.Look, Place.Computers)
 
@@ -266,10 +271,10 @@ internal fun Dock(state: UiState, here: Place, vault: Boolean, wanted: Int, go: 
             val waits = state.waits(wanted)
             val says = if (waits == 0) stringResource(Res.string.nav_eye) else stringResource(Res.string.nav_eye_waits, waits)
             Box(Modifier.width(72.dp), Alignment.Center) {
-                Box(Modifier.clip(CircleShape).selectable(here == Place.Home, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
+                Box(Modifier.clip(CircleShape).selectable(here in OF_EYE, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
                     val gaze = when (here) {
                         in OF_PROJECTS, Place.Vault -> EyeGaze.Left
-                        Place.Home -> EyeGaze.Up
+                        in OF_EYE -> EyeGaze.Up
                         else -> EyeGaze.Right
                     }
                     Eye(state.ring().ifEmpty { listOf(RingPart.Wait) }, state.mood(), 60.dp, gaze = gaze, spoken = false)

@@ -202,7 +202,7 @@ fun WriteTo(key: String, label: String, reaches: Boolean, busy: Boolean, desk: D
 }
 
 @Composable
-private fun LaterSheet(task: BoardTask, close: () -> Unit, hold: (Long?) -> Unit) = Sheet(close) {
+internal fun LaterSheet(task: BoardTask, close: () -> Unit, hold: (Long?) -> Unit) = Sheet(close) {
     Title(stringResource(Res.string.later_title), 22.sp, align = TextAlign.Center)
     Text(stringResource(Res.string.later_text), textAlign = TextAlign.Center)
     val hour = 3_600_000L
