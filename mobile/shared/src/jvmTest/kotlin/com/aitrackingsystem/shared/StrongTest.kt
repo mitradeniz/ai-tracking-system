@@ -1,10 +1,12 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -1213,6 +1215,68 @@ class StrongTest {
         assertTrue(app.leave(hereOnly = false))
         assertNull(keys.pair)
         assertTrue(kept.isEmpty())
+    }
+
+    /** The hub says once that there is something new in a vault. The app asks it after each such word, also when it comes while the app still asks. */
+    @Test
+    fun afterEachWordOfTheHubTheVaultIsLookedAt() = runBlocking {
+        val kept = ConcurrentHashMap<String, String>()
+        val files = object : VaultFiles {
+            override fun read(name: String) = kept[name]
+            override fun write(name: String, text: String) { kept[name] = text }
+            override fun add(name: String, line: String) { kept.merge(name, line + "\n") { a, b -> a + b } }
+            override fun delete(name: String) { kept.remove(name) }
+            override fun names() = kept.keys.toList()
+            override fun clear() = kept.clear()
+        }
+        val keys = object : VaultKeys {
+            @Volatile var open: KeyPair? = null
+            @Volatile var release: KeyPair? = null
+            override val soft = false
+            override fun able() = VaultAble.Ready
+            override fun openX963() = open?.let { x963Of(it.public as ECPublicKey) }
+            override fun releaseX963() = release?.let { x963Of(it.public as ECPublicKey) }
+            override fun make(by: String) { open = pair(); release = pair() }
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = throw KeyGone()
+            override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = throw KeyGone()
+            override fun forget() { open = null; release = null }
+        }
+        withKey().close()
+        // Each time that the app asks what vaults there are; the answer comes when the test lets it.
+        val asked = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+        val ready = CompletableDeferred<Unit>()
+        val slow = object : Transport by hub {
+            override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer = when {
+                "/v1/vaults" !in url -> hub.request(method, url, token, body)
+                method == "GET" && url.endsWith("/v1/vaults") && ready.isCompleted -> {
+                    CompletableDeferred<Unit>().also { asked.send(it) }.await()
+                    HttpAnswer(200, """{"vaults":[]}""")
+                }
+                else -> HttpAnswer(404, "{}")
+            }
+        }
+        val app = AppModel(phone, phone, prefs, slow, patience = 5_000, person = finger, vaultKeys = keys, vaultFiles = files).also { models += it }
+        app.wait("live") { it.link == Link.Live }
+        // Made while the hub has no vaults for anybody.
+        assertTrue(app.vault!!.setUp(), "${app.vault!!.view.value}")
+        ready.complete(Unit)
+        hub.stream.trySend(HubEvent("vault", "{}"))
+        suspend fun looks(why: String) = withTimeoutOrNull(10_000) { asked.receive() } ?: throw AssertionError("the hub was not asked: $why")
+        // Until it is quiet: what came before may have made it look more than once.
+        var next: CompletableDeferred<Unit>? = looks("the vault is there")
+        while (next != null) {
+            next.complete(Unit)
+            next = withTimeoutOrNull(500) { asked.receive() }
+        }
+        fun word() = hub.stream.trySend(HubEvent("vault", """{"vault":"v","roster":1,"seq":1}"""))
+        for (n in 1..3) {
+            word()
+            val held = looks("word $n")
+            // While the answer to that is on its way.
+            word()
+            held.complete(Unit)
+            looks("the word that came during look $n").complete(Unit)
+        }
     }
 
     @Test
