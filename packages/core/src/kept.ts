@@ -106,11 +106,14 @@ export function readKept(value: unknown, now = Date.now()): Kept | undefined {
 }
 
 const rank = (v: NoteSaid): number => NOTE_BY.indexOf(v.by);
+/** Of two by the same: the earlier one, and of the same moment (they may differ in capitals) the same one on every computer. */
+const before = (a: NoteSaid, b: NoteSaid): boolean => (a.at === b.at ? a.text < b.text : a.at < b.at);
 
 /**
  * What holds of a note after another computer said this of it; "known" itself when nothing changes. The higher number
  * counts. But who said the note is not lowered by somebody who had not heard of it: the one that counts more stays, with
- * the higher number, and with the same number every computer picks that one. So both come to the same.
+ * the higher number, and with the same number every computer picks that one. So both come to the same: at once, or, when
+ * the one that was told keeps its own higher number, as soon as it hears back what the other one made of the two.
  */
 export function noteThatCounts(said: NoteMark, known: NoteMark | undefined): NoteMark {
   if (!known) return said;
@@ -118,7 +121,7 @@ export function noteThatCounts(said: NoteMark, known: NoteMark | undefined): Not
   if (!said.v) return said.n > known.n ? said : known;
   if (!known.v) return said;
   const more = rank(said.v) - rank(known.v);
-  if (said.n === known.n) return more > 0 || (more === 0 && said.v.at < known.v.at) ? said : known;
+  if (said.n === known.n) return more > 0 || (more === 0 && before(said.v, known.v)) ? said : known;
   return more >= 0 ? said : { ...said, v: known.v };
 }
 
