@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -286,25 +287,9 @@ private fun HowFar(p: Progress) = Column(Modifier.fillMaxWidth(), Arrangement.sp
         much(Modifier)
         counts(Modifier, TextAlign.Start)
     }
-    val parts = p.parts()
-    fun color(part: RingPart) = when (part) {
-        RingPart.Done -> c.barDone
-        RingPart.Run -> c.barRun
-        RingPart.You -> c.barYou
-        RingPart.Bad -> c.bad
-        RingPart.Wait -> c.barLeft
-    }
-    // Silent for a screen reader: the words around it say all of it.
-    Canvas(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape)) {
-        val gap = 2.dp.toPx()
-        var x = 0f
-        barWidths(parts.map { it.second }, size.width - gap * (parts.size - 1), 4.dp.toPx()).forEachIndexed { i, w ->
-            drawRect(color(parts[i].first), Offset(x, 0f), Size(w, size.height))
-            x += w + gap
-        }
-    }
+    ProgressBar(p, 10.dp)
     FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(2.dp)) {
-        for ((part, n) in parts) if (part != RingPart.Done) {
+        for ((part, n) in p.parts()) if (part != RingPart.Done) {
             val words = when (part) {
                 RingPart.Run -> stringResource(Res.string.progress_running, n)
                 RingPart.You -> pluralStringResource(Res.plurals.progress_you, n, n)
@@ -317,6 +302,28 @@ private fun HowFar(p: Progress) = Column(Modifier.fillMaxWidth(), Arrangement.sp
                 append(words)
                 if (at >= 0) addStyle(SpanStyle(ink, fontWeight = FontWeight.Bold), at, at + n.toString().length)
             }, color = c.soft, fontSize = 13.sp)
+        }
+    }
+}
+
+/** How far it is, a part for each colour; without a board only the empty bar. Silent for a screen reader: the words around it say all of it. */
+@Composable
+internal fun ProgressBar(p: Progress?, height: Dp) {
+    val c = Look.current.colors
+    val parts = p?.parts().orEmpty().ifEmpty { listOf(RingPart.Wait to 1) }
+    fun color(part: RingPart) = when (part) {
+        RingPart.Done -> c.barDone
+        RingPart.Run -> c.barRun
+        RingPart.You -> c.barYou
+        RingPart.Bad -> c.bad
+        RingPart.Wait -> c.barLeft
+    }
+    Canvas(Modifier.fillMaxWidth().height(height).clip(CircleShape)) {
+        val gap = 2.dp.toPx()
+        var x = 0f
+        barWidths(parts.map { it.second }, size.width - gap * (parts.size - 1), 4.dp.toPx()).forEachIndexed { i, w ->
+            drawRect(color(parts[i].first), Offset(x, 0f), Size(w, size.height))
+            x += w + gap
         }
     }
 }

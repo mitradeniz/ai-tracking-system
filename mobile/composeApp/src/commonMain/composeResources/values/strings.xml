@@ -59,6 +59,20 @@
         <item quantity="one">%1$d task is running</item>
         <item quantity="other">%1$d tasks are running</item>
     </plurals>
+    <plurals name="home_running_rest">
+        <item quantity="one">%1$d task is running, the manager has the rest</item>
+        <item quantity="other">%1$d tasks are running, the manager has the rest</item>
+    </plurals>
+    <string name="waits_title">Waiting for you</string>
+    <string name="waits_all">All</string>
+    <string name="waits_none">Nothing of this project waits for you</string>
+    <plurals name="waits_more">
+        <item quantity="one">%1$d more waits</item>
+        <item quantity="other">%1$d more wait</item>
+    </plurals>
+    <string name="waits_read">Read it all</string>
+    <string name="waits_hint">Touch a card for its details.</string>
+    <string name="waits_hint_later">Touch a card for its details. Swipe it left to look at it later.</string>
     <string name="home_none_running">No task is running</string>
     <string name="home_no_board">The board is on its way</string>
     <string name="home_no_board_hint">Your computer has not sent it to this phone yet. If it takes longer than a minute, close the app on your computer and open it again.</string>
@@ -381,6 +395,7 @@
     <string name="stop_none">No task seems to be running.</string>
     <string name="stop_text">The chats stop and no new task starts by itself. What is half done waits where it is. You turn automatic starting on again on your computer.</string>
     <string name="stop_not">These cannot be reached and go on: %1$s</string>
+    <string name="stop_short">Stop</string>
     <string name="stop_yes">Stop everything</string>
     <!-- Time -->
     <string name="age_now">now</string>

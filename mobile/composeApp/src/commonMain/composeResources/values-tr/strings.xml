@@ -55,6 +55,20 @@
         <item quantity="one">%1$d iş çalışıyor</item>
         <item quantity="other">%1$d iş çalışıyor</item>
     </plurals>
+    <plurals name="home_running_rest">
+        <item quantity="one">%1$d iş çalışıyor, gerisi yöneticide</item>
+        <item quantity="other">%1$d iş çalışıyor, gerisi yöneticide</item>
+    </plurals>
+    <string name="waits_title">Seni bekleyen</string>
+    <string name="waits_all">Hepsi</string>
+    <string name="waits_none">Bu projede seni bekleyen yok</string>
+    <plurals name="waits_more">
+        <item quantity="one">%1$d tane daha bekliyor</item>
+        <item quantity="other">%1$d tane daha bekliyor</item>
+    </plurals>
+    <string name="waits_read">Tamamını oku</string>
+    <string name="waits_hint">Karta dokun: ayrıntı.</string>
+    <string name="waits_hint_later">Karta dokun: ayrıntı. Sola kaydır: sonra bak.</string>
     <string name="home_none_running">Çalışan iş yok</string>
     <string name="home_no_board">Pano yolda</string>
     <string name="home_no_board_hint">Bilgisayarın panoyu bu telefona henüz göndermedi. Bir dakikadan uzun sürerse bilgisayarındaki uygulamayı kapatıp yeniden aç.</string>
@@ -373,6 +387,7 @@
     <string name="stop_none">Çalışan iş görünmüyor.</string>
     <string name="stop_text">Sohbetler durur, yeni iş kendiliğinden başlamaz. Yarım kalanlar kaldıkları yerde bekler. Otomatik başlatmayı yeniden bilgisayarından açarsın.</string>
     <string name="stop_not">Şunlara ulaşılamıyor, onlar sürer: %1$s</string>
+    <string name="stop_short">Durdur</string>
     <string name="stop_yes">Hepsini durdur</string>
     <string name="age_now">şimdi</string>
     <string name="age_minutes">%1$d dk</string>

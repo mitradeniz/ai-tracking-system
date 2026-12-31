@@ -25,15 +25,21 @@ What it does now:
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote. The hub's address is yours to type: the app
   has none of its own. Later the phone keeps it, also when a new version is installed over the old one.
-- **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
-  cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
-  manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
-  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. The number
-  on the eye in the bar says how much waits, on every screen.
+- **The eye** in the middle: whether something waits for you, and the ring of all tasks. When nothing waits it is large. Else it makes
+  room for the first question, whose options (the recommended one filled) are on the screen before you scroll, in large type too: first
+  the eye gets smaller, then the question's longer texts are cut, never the options (`FirstLook`, `FirstCard`). The card leads to its task,
+  with all of the text. The first is the oldest that can be answered on this phone; an answered one keeps its place until the computer took it.
+  The others are a line each, the first four of them, and below them stands how far each project is.
+  A question that gives a chat a right (`strong`, an approval, a sign-in) is never cut, so a long one has to be scrolled before it is
+  answered. It has buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it.
+  The number on the eye in the bar says how much waits, on every screen.
+- **Waiting for you** (`WaitingScreen.kt`; a touch on one of those lines): everything that waits, whole, of all projects or of one. A card
+  moved to the left asks until when it shall be put off. The manager's note is left out when every sentence of it stands in the
+  question already (`Waiting.noteRepeats`); one word more, and it is shown.
 - **The bar at the bottom** has five places: projects, the vault, the eye, the manager, the settings (look, language, hub,
   computers and their codes). Each is one touch away from everywhere. Back from a place of the bar is the eye; back from a page that
   was opened from another page is that page. A phone that cannot have a vault has the other four.
-- **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
+- **Stop**, at the top right of the eye's screen, asks first and says what it does: the chats stop, and automatic starting is off until you turn
   it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
 - **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
   holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the

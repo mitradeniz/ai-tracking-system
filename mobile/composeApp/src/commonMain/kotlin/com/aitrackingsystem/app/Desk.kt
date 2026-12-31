@@ -19,6 +19,8 @@ class Desk(
     val open: (project: String, task: String) -> Unit,
     /** Asks whether these projects shall stop. */
     val stop: (projects: List<String>) -> Unit,
+    /** To what waits, at this one of them. */
+    val seek: (ask: String) -> Unit = {},
 ) {
     fun pick(project: String, waiting: Waiting, choice: Int) {
         scope.launch { phone.answer(project, waiting, choice = choice) }

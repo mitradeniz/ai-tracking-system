@@ -153,8 +153,23 @@ data class Waiting(
 /** What is to be read before a question is answered. */
 enum class Part { Need, Question, Detail, Note }
 
-/** All of it that this one has, in the order it is read; the same on the home screen and on the task's own. */
-fun Waiting.parts(): List<Part> = listOfNotNull(Part.Need.takeIf { need != null }, Part.Question, Part.Detail.takeIf { detail != null }, Part.Note.takeIf { note != null })
+/** All of it that this one has, in the order it is read; the same wherever it is shown whole. A note that only says the question again is left out. */
+fun Waiting.parts(): List<Part> = listOfNotNull(Part.Need.takeIf { need != null }, Part.Question, Part.Detail.takeIf { detail != null }, Part.Note.takeIf { note != null && !noteRepeats() })
+
+/** Shorter words of a note are its own, also when the question has them too: "Merge." is what the manager advises. */
+private const val LONG_ENOUGH = 24
+private val SENTENCE_END = Regex("""(?<=[.!?…:])\s+|\n+""")
+
+/** Whether every sentence of the note stands in the question or its detail already. One word that is not there, and it is shown. */
+fun Waiting.noteRepeats(): Boolean {
+    fun plain(s: String) = plainLine(s).lowercase().filter { it.isLetterOrDigit() || it.isWhitespace() }.split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+    fun sentences(s: String) = s.split(SENTENCE_END).map(::plain).filter { it.isNotEmpty() }
+    val said = listOfNotNull(question, detail)
+    val asked = said.flatMap(::sentences).toSet()
+    val whole = said.map { " ${plain(it)} " }
+    val note = sentences(note ?: return false).filter { it != plain(task) }
+    return note.isNotEmpty() && note.all { n -> n in asked || (n.length >= LONG_ENOUGH && whole.any { " $n " in it }) }
+}
 
 /** The commands about a task that this version has buttons for. */
 val TASK_ACTIONS = setOf("task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop")
