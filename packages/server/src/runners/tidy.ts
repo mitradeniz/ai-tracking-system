@@ -257,7 +257,8 @@ end run`;
 
 /**
  * Sets only the places, and after "order" the places in the order of Terminal's windows: sizes stay, and Terminal does not
- * come to the front, nor does the window that is typed in change.
+ * come to the front. While the person is in Terminal the order is left alone: a window that comes first there would take
+ * what they type.
  */
 const MOVE = `on run argv
   if application "Terminal" is not running then return "0"
@@ -273,6 +274,7 @@ const MOVE = `on run argv
         set i to i + 3
       end repeat
       repeat with k from (i + 1) to (count of argv) by 2
+        if frontmost then exit repeat
         try
           set index of window id ((item k of argv) as integer) to ((item (k + 1) of argv) as integer)
         end try

@@ -191,7 +191,9 @@ describe("asking Terminal for its windows", () => {
     });
     expect(await mac.move([{ id: 11, x: 0, y: 39 }, { id: 13, x: -5, y: 73 }], [{ id: 13, to: 2 }])).toBe(2);
     expect(asked.at(-1)!.slice(2)).toEqual(["11", "0", "39", "13", "-5", "73", "order", "13", "2"]);
+    // The order is not touched while the person types in Terminal.
+    expect(asked.at(-1)![1]).toMatch(/if frontmost then exit repeat[^]*set index of/);
     // Nothing that would bring Terminal to the front, type into a window or change its size.
-    for (const script of asked.map((a) => a.find((x) => x.includes("on run"))).filter(Boolean)) expect(script).not.toMatch(/activate|frontmost|do script|keystroke|set bounds|set size|close/);
+    for (const script of asked.map((a) => a.find((x) => x.includes("on run"))).filter(Boolean)) expect(script).not.toMatch(/activate|set frontmost|do script|keystroke|set bounds|set size|close/);
   });
 });
