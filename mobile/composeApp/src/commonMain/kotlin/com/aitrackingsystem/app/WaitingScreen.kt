@@ -1,13 +1,10 @@
 package com.aitrackingsystem.app
 
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,8 +32,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -50,8 +41,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,7 +77,7 @@ internal fun WaitingScreen(state: UiState, desk: Desk, sought: String? = null, f
     val project = state.projects.find { it.id == only }
     val wanted = desk.phone.vault?.view?.collectAsState()?.value?.wanted?.size ?: 0
     Title(stringResource(Res.string.waits_title), 24.sp)
-    if (state.projects.size > 1) Row(Modifier.toTheEdges(20.dp).horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+    if (state.projects.size > 1) Strip(project?.id) {
         Pill(stringResource(Res.string.waits_all), all.count() + wanted, project == null) { only = null }
         for (p in state.projects) Pill(p.shownName(), all.filter { it.view.id == p.id }.count(), project?.id == p.id) { only = p.id }
     }
@@ -168,30 +157,6 @@ private fun Ask.line(): String = when (this) {
 private fun Ask.about(state: UiState): String = when (this) {
     is Ask.Request -> askerWords(request).let { (who, args) -> state.about(view, request) + " · " + stringResource(who, *args.toTypedArray()) }
     is Ask.Question -> (if (state.projects.size > 1) view.shownName() else waiting.task) + " · " + asker(view, waiting)
-}
-
-/** One of what can be chosen from, with how many it has. */
-@Composable
-private fun Pill(text: String, n: Int, chosen: Boolean, choose: () -> Unit) {
-    val c = Look.current.colors
-    val shape = RoundedCornerShape(22.dp)
-    // The finger's room is higher than what is seen.
-    Box(Modifier.clip(shape).selectable(chosen, role = Role.RadioButton, onClick = choose).heightIn(min = 48.dp), Alignment.Center) {
-        Row(
-            Modifier.clip(shape).background(if (chosen) c.main else c.bg).border(1.dp, if (chosen) c.main else c.line, shape).heightIn(min = 40.dp).padding(horizontal = 13.dp, vertical = 4.dp),
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-            Text(text, color = if (chosen) c.ink else c.strong, fontSize = 13.sp, fontWeight = if (chosen) FontWeight.Medium else null, maxLines = 1)
-            Text("$n", color = if (chosen) c.ink else if (n > 0) c.barYou else c.strong, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-    }
-}
-
-/** As wide as the screen on a page that has "edge" free at its sides: what is longer goes out of sight at the phone's edge. */
-private fun Modifier.toTheEdges(edge: Dp) = layout { m, constraints ->
-    val more = edge.roundToPx()
-    val p = m.measure(Constraints.fixedWidth(constraints.maxWidth + 2 * more))
-    layout(constraints.maxWidth, p.height) { p.place(-more, 0) }
 }
 
 /** Moved to the left by a finger it does this, and comes back. "says": what that is, also for whoever does not swipe; null: it does not move. */

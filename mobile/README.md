@@ -66,16 +66,21 @@ What it does now:
   of it are shown.
   Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
   them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
-- **Projects**, each with its own eye, whose ring is a bar of how far the project is: done, running, and what is left. Below the name
-  stand the percentage, the tasks done of all (`85%`, `128 / 150 tasks`) and how many are left, with what waits for you or is blocked. The
-  numbers are the desktop app's (`Progress` in `shared/…/Ring.kt`, rounded the same way). A project without a task says so.
-- **A project's page**: the percentage and a bar with every sort of task, then what waits for you, what is blocked, what runs, and the next two
-  tasks with a button for the others. What is done is one closed line: opened, it shows the last five, and older ones when asked. *Project info*,
-  what each chat may do and *Stop all runs* are behind the three dots. It says when the computer wrote it, in amber when that computer cannot be
-  reached or the board is older than a day. A computer writes only when something changed.
-- **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
-  that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
-  start it. What is half written stays until the computer took it. When no answer comes the app says that it is
+- **Projects**: a project's page, with the others as pills above it (`Pills.kt`), each with how much of it waits for you. The one you looked at last is
+  shown; one that is gone does not leave its place to another. Below stand its eye, whose ring is a bar of how far the project is, the percentage, the tasks
+  done of all (`85%`, `128 / 150 tasks done`) and a bar with every sort of task. The numbers are the desktop app's (`Progress` in `shared/…/Ring.kt`,
+  rounded the same way). A project without a task says so.
+- **Its filters**: *For you* (with what a chat prepared), *Running*, *Next* and *Done*, and *Blocked* when something is, each with its number. Without one you see
+  what waits for you, what is blocked, what runs, and the next two tasks with a button for the others. A filter shows only its own tasks, long lists in steps of twenty;
+  touch it again, or the button below the list, for all of them. *Project info*, what each chat may do and *Stop all runs* are behind the three dots, with
+  who wrote the board and when. That stands on the page itself, in amber, when that computer cannot be reached or the board is older than a day. A computer
+  writes only when something changed.
+- **A task**: how it stands, its question, the manager's note, what its chat wrote last (two lines below a question, whole when touched), and the tasks it waits for or that wait for
+  it. The answers stay at the foot of the page, in sight however long the text above them is and in large type too, with *Write to the chat* and *Look at it later*
+  beside them. When they are so high that less than a quarter of the page would be left, the foot scrolls by itself (`WithFoot`). Where nothing can be picked, the one
+  thing that helps stands there: start it, or open its window for a sign-in. Everything that the computer names for the task (`can`) is behind the three dots: start it, write to the chat, look at it
+  later, leave to the manager, open its window, stop the chat; and so are the project's info and what each chat may do. An answer that gives a right shows all of what it allows once more before the fingerprint.
+  What is half written stays until the computer took it. When no answer comes the app says that it is
   not known whether it was done, also when sending failed on the way: it may have arrived. What the app says about a request names it, and
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
@@ -83,7 +88,7 @@ What it does now:
 - **With you, and what a chat waits for**: when you work on a task with its chat yourself, its card says *With you*, and its page since when and how long the manager leaves
   it alone. When the chat waits for something it started (CI, a deploy), the card and the page say what for, and until when at the latest if the computer knows. Once that time
   has passed nothing is said of it any more, also while the app is open. A computer that writes neither changes nothing on the screens.
-- **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
+- **What each chat may do**, from the project's or a task's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
 - **What a chat prepared for you** (opening a project, its code folder, cowork, automatic dispatch, taking it off the list) stands under the eye and on the project's page: who asks, what happens on which

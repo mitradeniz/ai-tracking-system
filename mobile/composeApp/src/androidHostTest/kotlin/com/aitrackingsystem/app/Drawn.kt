@@ -105,8 +105,10 @@ internal class Screen(look: Look, content: @Composable () -> Unit) {
 
     private fun under(n: SemanticsNode): List<SemanticsNode> = n.children.flatMap { listOf(it) + under(it) }
 
-    fun touch(name: String) {
-        button(name).config[SemanticsActions.OnClick].action!!()
+    fun touch(name: String) = touch(button(name))
+
+    fun touch(n: SemanticsNode) {
+        n.config[SemanticsActions.OnClick].action!!()
         settle()
     }
 
@@ -121,9 +123,11 @@ internal class Screen(look: Look, content: @Composable () -> Unit) {
     fun lines(text: String): List<Int> = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
         .map { n -> mutableListOf<TextLayoutResult>().also { n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(it) }.single().lineCount }
 
-    /** No text goes over the edge, or is wider than its place. Only with GraphicsMode.NATIVE are the letters as wide as they are. */
-    fun fits(width: Int) {
+    /** No text goes over the edge, or is wider than its place; "but": what is moved sideways. Only with GraphicsMode.NATIVE are the letters as wide as they are. */
+    fun fits(width: Int, but: List<SemanticsNode> = emptyList()) {
+        val moved = but.flatMap { listOf(it) + under(it) }.map { it.id }.toSet()
         for (n in nodes()) {
+            if (n.id in moved) continue
             val text = n.config.getOrNull(SemanticsProperties.Text) ?: continue
             assertTrue(n.boundsInRoot.left >= 0 && n.boundsInRoot.right <= width, "$text ${n.boundsInRoot}")
             val laid = mutableListOf<TextLayoutResult>()

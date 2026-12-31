@@ -77,7 +77,7 @@ import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Place { Home, Waiting, Projects, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
+enum class Place { Home, Waiting, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -139,7 +139,7 @@ private fun Stage(state: UiState, model: Phone, settings: Settings, given: Way) 
 private fun Places(state: UiState, model: Phone, settings: Settings, given: Way) {
     val written = given.drafts
     /** The way here; the eye is always at its start. */
-    var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
+    var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.mapNotNull { n -> Place.entries.find { it.name == n } }.ifEmpty { listOf(Place.Home) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
     /** What of all that waits was touched on the eye's screen, or the request that a notification was tapped for: its page goes to it when it is there. Whoever went elsewhere is not taken to it later. */
     var sought by rememberSaveable { mutableStateOf<String?>(null) }
@@ -147,10 +147,9 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
         sought = null
         way = when (to) {
             Place.Home -> listOf(Place.Home)
-            Place.Projects -> listOf(Place.Home, Place.Projects)
-            Place.Project -> listOf(Place.Home, Place.Projects, Place.Project)
+            Place.Project -> listOf(Place.Home, Place.Project)
             // The way back is the one the person came: the eye, what waits, or the board.
-            Place.Task -> (if (here == Place.Home || here == Place.Waiting) way else listOf(Place.Home, Place.Projects, Place.Project)) + Place.Task
+            Place.Task -> (if (here == Place.Home || here == Place.Waiting) way else listOf(Place.Home, Place.Project)) + Place.Task
             else -> way.filter { it != to } + to
         }
     }
@@ -205,7 +204,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     LaunchedEffect(state.selected) { state.selected?.let { last = it } }
     // Whoever writes stays with that project, also when the hub names another one first the next time.
     LaunchedEffect(here, project?.id) { if (here == Place.Chat && state.selected == null) project?.let { if (last == null || last == it.id) model.select(it.id) } }
-    // A project's page stays as it was while something of it is open, and is new for whoever comes from the list.
+    // A project's page stays as it was while something of it is open, or another one is looked at, and is new for whoever comes from elsewhere.
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(Place.Project in way) { if (Place.Project !in way) state.projects.forEach { pages.removeState(it.id) } }
     @Composable
@@ -219,15 +218,14 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
                 Place.Waiting -> WaitingScreen(state, desk, sought) { sought = null }
-                Place.Projects -> ProjectsScreen(state, desk)
                 // One that was opened and is gone does not leave its place to another project.
-                Place.Project -> if (project != null && (state.selected == null || project.id == state.selected)) page(project) else ProjectsScreen(state, desk)
+                Place.Project -> if (project != null && (state.selected == null || project.id == state.selected)) page(project) else NoProject(state, desk)
                 // A task that is no longer on the board leaves its place to the board.
                 Place.Task -> project?.board?.tasks?.find { it.id == task }.let { t ->
-                    if (project == null) ProjectsScreen(state, desk) else if (t == null) page(project) else key(t.id) { TaskScreen(project, t, state, desk) }
+                    if (project == null) NoProject(state, desk) else if (t == null) page(project) else key(t.id) { TaskScreen(project, t, state, desk) }
                 }
-                Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
-                Place.Access -> if (project != null) AccessScreen(project, state, desk) else ProjectsScreen(state, desk)
+                Place.Info -> if (project != null) InfoScreen(project, state, desk) else NoProject(state, desk)
+                Place.Access -> if (project != null) AccessScreen(project, state, desk) else NoProject(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
                 Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }, {
                     // Straight to the page and the words, unless the vault has to say first what is missing for it.
@@ -253,7 +251,7 @@ private fun AwayLine(state: UiState) = Row(Modifier.fillMaxWidth().background(Lo
 
 /** The screens that belong to the eye, to the projects, and to the settings: their place in the bar is the chosen one there too. */
 private val OF_EYE = setOf(Place.Home, Place.Waiting)
-private val OF_PROJECTS = setOf(Place.Projects, Place.Project, Place.Task, Place.Info, Place.Access)
+private val OF_PROJECTS = setOf(Place.Project, Place.Task, Place.Info, Place.Access)
 private val OF_SETTINGS = setOf(Place.Settings, Place.Look, Place.Computers)
 
 /**
@@ -266,7 +264,7 @@ internal fun Dock(state: UiState, here: Place, vault: Boolean, wanted: Int, go: 
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
         HorizontalDivider(color = Look.current.colors.line)
         Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in OF_PROJECTS) { go(Place.Projects) }
+            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in OF_PROJECTS) { go(Place.Project) }
             if (vault) Tab(Icons.Key, stringResource(Res.string.vault), here == Place.Vault) { go(Place.Vault) }
             val waits = state.waits(wanted)
             val says = if (waits == 0) stringResource(Res.string.nav_eye) else stringResource(Res.string.nav_eye_waits, waits)

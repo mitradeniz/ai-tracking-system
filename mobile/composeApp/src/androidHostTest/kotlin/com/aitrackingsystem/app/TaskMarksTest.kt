@@ -3,6 +3,9 @@ package com.aitrackingsystem.app
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.aitrackingsystem.shared.BoardChat
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.BoardTask
@@ -40,6 +43,7 @@ class TaskMarksTest {
     }
     private fun list(t: BoardTask, time: Long = now, look: Look = Look.Ra, large: Boolean = false) = at(time, look, large) { ProjectScreen(view(t), state(t), desk()) }
     private fun page(t: BoardTask, time: Long = now, look: Look = Look.Ra, large: Boolean = false) = at(time, look, large) { TaskScreen(view(t), t, state(t), desk()) }
+    private fun Screen.strips() = nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
     private fun Screen.has(vararg all: String) { for (t in all) assertTrue(t in texts(), "$t: ${texts()}") }
 
     @Test
@@ -48,7 +52,7 @@ class TaskMarksTest {
         list(task.copy(watching = Watching("CI"))).has("The chat waits for: CI")
         list(task.copy(watching = Watching(null))).has("The chat waits for: Something it started")
         // One that stands still has a card of its own.
-        list(both.copy(status = "blocked", shown = "blocked", watching = null, reason = "No key")).has("With you", "No key")
+        list(both.copy(status = "blocked", shown = "blocked", watching = null, reason = "No key")).has("With you", "T-1 · No key")
     }
 
     @Test
@@ -98,8 +102,8 @@ class TaskMarksTest {
     fun aLongOneFitsOnTheNarrowestPhone() {
         val long = both.copy(watching = Watching("the preview build ".repeat(11).trim(), until))
         for (look in Look.entries) for (large in listOf(false, true)) {
-            list(long, look = look, large = large).fits(320)
-            page(long, look = look, large = large).fits(320)
+            list(long, look = look, large = large).let { it.fits(320, it.strips()) }
+            page(long, look = look, large = large).let { it.fits(320, it.strips()) }
         }
     }
 }

@@ -122,33 +122,25 @@
     <string name="task_show">Pencereyi aç</string>
     <string name="progress_percent">%%1$d</string>
     <string name="progress_says">%%1$d bitti</string>
-    <plurals name="progress_of">
-        <item quantity="one">%1$d / %2$d görev</item>
-        <item quantity="other">%1$d / %2$d görev</item>
-    </plurals>
     <plurals name="progress_done_of">
         <item quantity="one">%1$d / %2$d görev bitti</item>
         <item quantity="other">%1$d / %2$d görev bitti</item>
-    </plurals>
-    <string name="progress_left">%1$d kaldı</string>
-    <plurals name="progress_tasks_left">
-        <item quantity="one">%1$d görev kaldı</item>
-        <item quantity="other">%1$d görev kaldı</item>
     </plurals>
     <string name="progress_all">Hepsi bitti</string>
     <string name="progress_none">Henüz görev yok</string>
     <string name="progress_running">%1$d çalışıyor</string>
     <string name="progress_still">çalışan iş yok</string>
-    <plurals name="progress_you">
-        <item quantity="one">%1$d seni bekliyor</item>
-        <item quantity="other">%1$d seni bekliyor</item>
-    </plurals>
-    <string name="progress_bad">%1$d engelli</string>
-    <string name="progress_next">%1$d sırada</string>
-    <string name="progress_open">Kaldı</string>
     <string name="project_more">Diğer: proje bilgileri, erişim, durdurma</string>
-    <string name="tasks_done">Bitenler</string>
     <string name="tasks_done_asks">Bitti, sana sorusu var</string>
+    <string name="filter_you">Sende</string>
+    <string name="filter_run">Çalışan</string>
+    <string name="filter_done">Biten</string>
+    <string name="filter_none">Burada görev yok</string>
+    <string name="filter_all">Bütün görevleri göster</string>
+    <string name="project_gone">Bu proje artık yok. Başka birini seç.</string>
+    <string name="task_blocks">Bu işi bekleyenler</string>
+    <string name="task_more">Diğer: bu görevle yapabileceklerin</string>
+    <string name="tasks_further">Daha çoğunu göster</string>
     <string name="tasks_older">Daha eskileri göster</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d tane daha</item>

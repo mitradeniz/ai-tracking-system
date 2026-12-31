@@ -324,7 +324,7 @@ private fun AwayPanel(away: Away, state: UiState, desk: Desk) = Panel {
     }
     Text(listOfNotNull(stringResource(why), if (board) stringResource(Res.string.away_board) else null).joinToString(" "), color = Look.current.colors.strong)
     Text(stringResource(Res.string.away_not_sent), color = Look.current.colors.warn)
-    if (board) LineButton(stringResource(Res.string.away_open_board), Modifier.fillMaxWidth()) { desk.go(if (state.projects.size == 1) Place.Project else Place.Projects) }
+    if (board) LineButton(stringResource(Res.string.away_open_board), Modifier.fillMaxWidth()) { desk.go(Place.Project) }
     if (away == Away.Refused) LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth()) { desk.go(Place.Settings) }
     if (away != Away.Computer) LineButton(stringResource(Res.string.away_retry), Modifier.fillMaxWidth()) { desk.phone.retry() }
 }
