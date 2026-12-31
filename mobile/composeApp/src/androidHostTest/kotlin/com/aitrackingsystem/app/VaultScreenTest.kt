@@ -718,7 +718,7 @@ class VaultScreenTest {
 
     private fun fits() {
         ready()
-        for ((look, large) in listOf(Look.Holo to true, Look.Ra to false, Look.Liquid to false)) {
+        for ((look, large) in listOf(Look.Holo to true, Look.Ra to false, Look.RaLight to false, Look.Liquid to false)) {
             val s = screen(look, large)
             fun page(p: VaultPages.Page, name: String) {
                 pages.page = p

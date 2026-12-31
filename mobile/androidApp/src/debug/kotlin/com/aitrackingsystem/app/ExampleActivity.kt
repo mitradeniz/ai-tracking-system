@@ -85,14 +85,14 @@ import kotlin.time.Instant
 /**
  * The whole app on the board of the contract's example (protocol/vectors/phone.json), without a hub: nothing
  * is sent, a command only looks as if a computer did it (mobile/README.md).
- * adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es look ra --es language tr --es board board
+ * adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es look dark --es language tr --es board board
  */
 class ExampleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val asked = { name: String -> intent.getStringExtra(name) }
         val settings = Settings(object : Prefs {
-            override fun get(key: String) = if (key == "look") Look.entries.find { it.name.equals(asked("look"), ignoreCase = true) }?.name else asked(key)
+            override fun get(key: String) = if (key == "look") (LookChoice.entries.find { it.name.equals(asked("look"), ignoreCase = true) } ?: LookChoice.Dark).saved else asked(key)
             override fun set(key: String, value: String?) = Unit
         })
         val reader = Reader()

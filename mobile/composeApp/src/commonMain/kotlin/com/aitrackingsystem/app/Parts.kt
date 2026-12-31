@@ -186,7 +186,7 @@ fun <T> OneOf(all: List<T>, chosen: T, choose: (T) -> Unit, row: @Composable Row
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             row(it)
-            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.line, CircleShape), Alignment.Center) {
+            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.soft, CircleShape), Alignment.Center) {
                 if (it == chosen) Box(Modifier.size(10.dp).clip(CircleShape).background(c.main))
             }
         }

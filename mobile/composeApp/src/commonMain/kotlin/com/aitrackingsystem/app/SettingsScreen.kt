@@ -2,6 +2,7 @@ package com.aitrackingsystem.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,7 +42,6 @@ import com.aitrackingsystem.shared.KeyPlace
 import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Phone
-import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.VaultView
@@ -48,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, vault: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, vault: () -> Unit = {}, look: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), state.away == Away.Refused, vault, onLeft) }
@@ -57,10 +59,13 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
     if (out) remove()
     if (alerts != null) Section(stringResource(Res.string.set_alerts)) { AlertsPanel(alerts, settings) }
     Section(stringResource(Res.string.set_look)) {
-        OneOf(Look.entries, settings.look, { settings.choose(it) }) { look ->
-            // Each in its own colors.
-            LookTheme(look) { Eye(listOf(RingPart.Done, RingPart.Run, RingPart.You, RingPart.Wait), EyeMood.Watching, 44.dp, spoken = false) }
-            Text(stringResource(when (look) { Look.Holo -> Res.string.look_holo; Look.Ra -> Res.string.look_ra; Look.Liquid -> Res.string.look_liquid }), Modifier.weight(1f), color = Look.current.colors.strong)
+        val c = Look.current.colors
+        Panel(Modifier.clip(RoundedCornerShape(Look.current.radius)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.set_look), onClick = look), padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Eye(EXAMPLE_RING, EyeMood.Watching, 44.dp, spoken = false)
+                Text(stringResource(settings.look.words), Modifier.weight(1f), color = c.strong)
+                Icon(Icons.Right, null, Modifier.size(16.dp), tint = c.soft)
+            }
         }
     }
     Section(stringResource(Res.string.set_language)) {

@@ -46,7 +46,7 @@ actual fun morningIn(days: Int): Long = Calendar.getInstance().apply {
 actual fun SystemBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 
 @Composable
-actual fun SystemBars(dark: Boolean) {
+actual fun SystemBars(dark: Boolean, follows: Boolean) {
     val activity = LocalActivity.current as? ComponentActivity
     LaunchedEffect(activity, dark) {
         val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)

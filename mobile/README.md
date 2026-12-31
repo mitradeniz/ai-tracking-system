@@ -207,9 +207,13 @@ What it is and protects from, and what its first version leaves out: [vault.md](
 
 ## Looks and the eye
 
-`composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
+`composeApp/…/Look.kt` has the looks (green, Ra, Ra on a light ground, liquid glass): colors, corners and font, in one place.
 `LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
-`Look.current.colors` and never writes one itself. The app starts with Ra; the settings change it.
+`Look.current.colors` and never writes one itself. What the person chose is a `LookChoice`: *As the phone is* (Ra,
+light or dark with the system), *Light*, *Dark*, *Green* or *Liquid glass*; `ChosenLook(settings) { … }` turns it into
+a look, for every window of the app. A new phone starts with *As the phone is*. One that was in use before that choice
+came keeps the dark Ra (`Settings.startLook`). The eye of Ra has the same colors on both grounds; only its ring differs.
+`LookTest` measures that every text color has at least 4.5 to 1 on every ground, in every look.
 JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
 into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
 
@@ -217,9 +221,9 @@ into the app) and the texts (English and Turkish) are in `composeApp/src/commonM
 part per task (`shared/…/Ring.kt`: `ringOf` turns a board into parts, `ringArcs` into angles). It holds still
 when the phone's animations are off, and tells a screen reader what it shows ("2 tasks wait for you").
 
-![The four states in the three looks](docs/eye-moods.png)
+![The four states in the green look, in Ra and in liquid glass](docs/eye-moods.png)
 
-To see it with example data (debug builds only): `--es look holo|ra|liquid`, `--es page moods|sizes|rings`.
+To see it with example data (debug builds only): `--es look holo|ra|ralight|liquid`, `--es page moods|sizes|rings`.
 
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look ra --es page moods
@@ -229,7 +233,7 @@ adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look 
 
 A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
-from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
+from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look phone|light|dark|holo|liquid`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),

@@ -99,10 +99,10 @@ fun BoardAge(view: ProjectView, state: UiState) {
 @Composable
 private fun leftWords(p: Progress): AnnotatedString {
     val c = Look.current.colors
-    val strong = SpanStyle(c.strong, fontWeight = FontWeight.Medium)
+    val waits = SpanStyle(c.barYou, fontWeight = FontWeight.Medium)
     val words = listOfNotNull(
         (if (p.left == 0) stringResource(Res.string.progress_all) else stringResource(Res.string.progress_left, p.left)) to null,
-        if (p.you > 0) pluralStringResource(Res.plurals.eye_you, p.you, p.you) to strong else null,
+        if (p.you > 0) pluralStringResource(Res.plurals.eye_you, p.you, p.you) to waits else null,
         if (p.bad > 0) pluralStringResource(Res.plurals.eye_bad, p.bad, p.bad) to SpanStyle(c.bad) else null,
         if (p.run > 0) stringResource(Res.string.progress_running, p.run) to null else null,
         if (p.left > 0 && p.run + p.you + p.bad == 0) stringResource(Res.string.progress_still) to null else null,
