@@ -93,7 +93,7 @@ class DockTest {
                 // Not made smaller to get there, where a phone is as wide as most. Only large type in the look whose letters are all as wide: not below what they are else.
                 if (whole) assertTrue(laid.size.width >= if (look.mono) normal.getValue(word) else alone.getValue(word), "$word, $look, type $type: ${laid.size} of ${alone[word]}")
             }
-            for ((n, to) in names.zip(listOf(Place.Projects, Place.Vault, Place.Home, Place.Chat, Place.Settings))) {
+            for ((n, to) in names.zip(listOf(Place.Project, Place.Vault, Place.Home, Place.Chat, Place.Settings))) {
                 s.touch(n)
                 assertEquals(to, went)
             }
@@ -173,12 +173,14 @@ class DockTest {
             s.back()
             at(eye)
         }
-        // A project, and back by the list to the eye.
+        // A project, and back to the eye; its name is above its tasks.
         s.touch("Projects")
-        s.touch("Landing")
         at("Projects", "Prices")
+        assertTrue("Landing" in s.texts())
+        s.touch("Prices")
+        s.waitFor("the task") { "Landing · T-1" in s.texts() }
         s.back()
-        s.waitFor("the list") { "Prices" !in s.texts() && "Landing" in s.texts() }
+        s.waitFor("the project") { "Landing · T-1" !in s.texts() && "Prices" in s.texts() }
         s.back()
         at(eye)
     }

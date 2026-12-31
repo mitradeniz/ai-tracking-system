@@ -130,33 +130,25 @@
     <string name="progress_percent">%1$d%</string>
     <!-- The ring, for a screen reader. -->
     <string name="progress_says">%1$d% done</string>
-    <plurals name="progress_of">
-        <item quantity="one">%1$d / %2$d task</item>
-        <item quantity="other">%1$d / %2$d tasks</item>
-    </plurals>
     <plurals name="progress_done_of">
         <item quantity="one">%1$d / %2$d task done</item>
         <item quantity="other">%1$d / %2$d tasks done</item>
-    </plurals>
-    <string name="progress_left">%1$d left</string>
-    <plurals name="progress_tasks_left">
-        <item quantity="one">%1$d task left</item>
-        <item quantity="other">%1$d tasks left</item>
     </plurals>
     <string name="progress_all">All done</string>
     <string name="progress_none">No tasks yet</string>
     <string name="progress_running">%1$d running</string>
     <string name="progress_still">nothing runs</string>
-    <plurals name="progress_you">
-        <item quantity="one">%1$d waits for you</item>
-        <item quantity="other">%1$d wait for you</item>
-    </plurals>
-    <string name="progress_bad">%1$d blocked</string>
-    <string name="progress_next">%1$d next</string>
-    <string name="progress_open">Left</string>
     <string name="project_more">More: project info, access, stop</string>
-    <string name="tasks_done">Finished</string>
     <string name="tasks_done_asks">Done, with a question for you</string>
+    <string name="filter_you">For you</string>
+    <string name="filter_run">Running</string>
+    <string name="filter_done">Done</string>
+    <string name="filter_none">There is none here</string>
+    <string name="filter_all">Show all tasks</string>
+    <string name="project_gone">This project is not there any more. Choose another one.</string>
+    <string name="task_blocks">Waits for this one</string>
+    <string name="task_more">More: everything you can do with this task</string>
+    <string name="tasks_further">Show more</string>
     <string name="tasks_older">Show older ones</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d more</item>

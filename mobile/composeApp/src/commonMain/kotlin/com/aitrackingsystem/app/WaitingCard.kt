@@ -195,15 +195,11 @@ private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, pr
     }
 }
 
-/** On the task's own screen: with everything the chat and the manager wrote about it. */
+/** On the task's own screen: everything to read before it is answered. Its options are at the foot of the page; the manager's note is below. */
 @Composable
-fun WaitingPanel(view: ProjectView, waiting: Waiting, task: BoardTask, state: UiState, desk: Desk) = Panel(edge = Look.current.colors.warn) {
-    Said(waiting)
-    Choices(view, waiting, task, state, desk)
-    // Words go to exactly this question; without that they go to the chat, below on the screen.
-    if (waiting.text && task.can("task.answer") && !task.can("task.reply") && waiting.id !in state.answered) {
-        WriteTo(waiting.id, stringResource(Res.string.answer_write), state.reaches(view.id), waiting.id in state.busy, desk) { desk.answer(view.id, waiting) }
-    }
+internal fun WaitingPanel(w: Waiting, task: BoardTask, state: UiState) = Panel(edge = Look.current.colors.warn) {
+    Said(w, w.parts() - Part.Note)
+    if (w.id !in state.answered && !w.offers(task, state.strong)) ChoiceWords(w, task, state)
 }
 
 @Composable
@@ -223,8 +219,8 @@ internal fun Waiting?.line(text: String): String = if (this?.exact == true) text
 
 /** Everything to read before it is answered. */
 @Composable
-private fun Said(w: Waiting) {
-    for (part in w.parts()) when (part) {
+private fun Said(w: Waiting, parts: List<Part> = w.parts()) {
+    for (part in parts) when (part) {
         Part.Need -> w.need?.let { Small(stringResource(needWords(it))) }
         Part.Question -> Question(w)
         Part.Detail -> w.detail?.let { if (w.exact) Text(it, fontSize = 14.sp) else Marked(it, fontSize = 14.sp) }
@@ -281,26 +277,34 @@ internal fun Waiting.offers(task: BoardTask?, key: StrongView?): Boolean = choic
 
 /** The options: buttons when this phone may pick one, else what they are and where it is answered. */
 @Composable
-private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiState, desk: Desk) {
+private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiState, desk: Desk) =
+    if (w.id in state.answered || w.offers(task, state.strong)) ChoiceButtons(view, w, state, desk) else ChoiceWords(w, task, state)
+
+@Composable
+private fun Choice.said() = if (approve) stringResource(Res.string.choice_approve) else label
+
+/** For one that is offered here; or that its answer was taken. */
+@Composable
+internal fun ChoiceButtons(view: ProjectView, w: Waiting, state: UiState, desk: Desk) {
     val c = Look.current.colors
     if (w.id in state.answered) return Small(stringResource(Res.string.answer_taken), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.strong)
-    val label = @Composable { x: Choice -> if (x.approve) stringResource(Res.string.choice_approve) else x.label }
-    val finger = w.strong && state.strong?.on == true
-    if (w.offers(task, state.strong)) {
-        val recommended = stringResource(Res.string.choice_recommended)
-        val button = @Composable { i: Int, m: Modifier ->
-            val x = w.choices[i]
-            val on = free(view, w, "task.answer", state)
-            if (x.recommended || w.choices.size == 1) MainButton(label(x), if (x.recommended) m.semantics { stateDescription = recommended } else m, on) { desk.pick(view.id, w, i) }
-            else LineButton(label(x), m, on, edge = c.main) { desk.pick(view.id, w, i) }
-        }
-        // In the chat's order. Side by side only when they are short.
-        if (w.choices.all { label(it).length <= 14 } && w.choices.size > 1) Pairs(w.choices.size, button)
-        else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { w.choices.indices.forEach { button(it, Modifier.fillMaxWidth()) } }
-        if (w.id in state.busy) Small(stringResource(Res.string.chat_sending)) else if (finger) Small(stringResource(Res.string.choice_finger))
-        return
+    val recommended = stringResource(Res.string.choice_recommended)
+    val button = @Composable { i: Int, m: Modifier ->
+        val x = w.choices[i]
+        val on = free(view, w, "task.answer", state)
+        if (x.recommended || w.choices.size == 1) MainButton(x.said(), if (x.recommended) m.semantics { stateDescription = recommended } else m, on) { desk.pick(view.id, w, i) }
+        else LineButton(x.said(), m, on, edge = c.main) { desk.pick(view.id, w, i) }
     }
-    for (x in w.choices) Text("• " + if (x.recommended) stringResource(Res.string.choice_marked, label(x)) else label(x), color = c.strong)
+    // In the chat's order. Side by side only when they are short.
+    if (w.choices.all { it.said().length <= 14 } && w.choices.size > 1) Pairs(w.choices.size, button)
+    else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { w.choices.indices.forEach { button(it, Modifier.fillMaxWidth()) } }
+    if (w.id in state.busy) Small(stringResource(Res.string.chat_sending)) else if (w.strong && state.strong?.on == true) Small(stringResource(Res.string.choice_finger))
+}
+
+/** For one that is not: what could be picked, and where. */
+@Composable
+private fun ChoiceWords(w: Waiting, task: BoardTask?, state: UiState) {
+    for (x in w.choices) Text("• " + if (x.recommended) stringResource(Res.string.choice_marked, x.said()) else x.said(), color = Look.current.colors.strong)
     choiceHint(w, task, state.strong)?.let { Small(stringResource(it)) }
 }
 
