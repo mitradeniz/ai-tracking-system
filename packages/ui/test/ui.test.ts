@@ -57,6 +57,7 @@ describe("putting the Terminal windows in order", () => {
       expect(tidied({ arranged: 0, kept: 2 }, t)).toBe(t("tidy_noneKept"));
       expect(tidied({ arranged: 3, kept: 0 }, t)).toMatch(/3$/);
       expect(tidied({ arranged: 3, kept: 1 }, t)).toMatch(/3\..*1$/);
+      expect(tidied({ arranged: 3, kept: 0, elsewhere: 2 }, t)).toBe(`${t("tidy_done", { n: 3 })}. ${t("tidy_elsewhere", { n: 2 })}`);
       expect(localError("Terminal did not answer in time, so its windows may not all be in order. Try again in a moment.", t)).toBe(t("err_tidyLate"));
     }
   });

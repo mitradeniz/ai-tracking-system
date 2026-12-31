@@ -20,7 +20,7 @@ import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } 
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, windowTitle, type ShownWindow, type WindowQuestion } from "./terminal.ts";
-import { tidy, tidyMac, type Placed as WindowPlace, type TidyMac } from "./tidy.ts";
+import { reorder, tidy, tidyMac, type Place, type TidyMac } from "./tidy.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -444,6 +444,15 @@ interface StartOptions {
   why?: PlaceWhy;
 }
 
+/** What putting the Terminal windows in order did. */
+export interface Tidied {
+  arranged: number;
+  /** Left as they are: in the Dock, on a full screen of their own, or as high as the screen. */
+  kept: number;
+  /** Of those arranged: on another desktop, where macOS lets nobody change which is in front. */
+  elsewhere: number;
+}
+
 export interface PlanInfo {
   questions: number;
   trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string };
@@ -641,9 +650,9 @@ export class RunManager extends EventEmitter {
   ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
   /** Where windows stand and are put (tests: a stand-in). */
   tidyMac: TidyMac = tidyMac();
-  /** Where windows were put the last time, by their id. */
-  private windowPlaces = new Map<number, WindowPlace>();
-  private tidying: Promise<{ arranged: number; kept: number }> | undefined;
+  /** Where each project's windows were put the last time: they go there again. */
+  private tidyPlaces = new Map<string, Place>();
+  private tidying: Promise<Tidied> | undefined;
   /** Whether macOS lets the app control the terminal app. Only where a person uses the app: macOS asks them (StartOptions.asksMac). */
   control: TerminalControl | null = null;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
@@ -3108,32 +3117,48 @@ export class RunManager extends EventEmitter {
   }
 
   /**
-   * Puts the open Terminal windows of the chats in order, of all projects: at the corner each is nearest to, one behind
-   * the other with every title bar in sight. Nothing is typed, no window comes to the front, and those the app did not
-   * open stay. "kept": those in the Dock, on a full screen of their own, or too big to be moved.
+   * Puts the open Terminal windows of the chats in order: each project's stand together, the one whose task began last in
+   * front. Nothing is typed, Terminal does not come to the front, and those the app did not open stay, also in the
+   * order from front to back.
    */
-  tidyWindows(): Promise<{ arranged: number; kept: number }> {
+  tidyWindows(): Promise<Tidied> {
     this.tidying ??= this.tidyNow().finally(() => (this.tidying = undefined));
     return this.tidying;
   }
 
-  private async tidyNow(): Promise<{ arranged: number; kept: number }> {
+  /** When the task a window works on now began; the window's own opening when that is not known. */
+  private windowSince(w: LiveWindow): number {
+    let began: string | undefined;
+    try {
+      began = this.manager.context(w.key).board.byId.get(w.task)?.runtime.startedAt;
+    } catch {
+      // The project's file cannot be read now.
+    }
+    return Date.parse(began ?? "") || Date.parse(w.openedAt) || 0;
+  }
+
+  private async tidyNow(): Promise<Tidied> {
     const app = "Terminal";
     const ours = this.terminals.list().filter((w) => !w.closing && (w.app ?? terminalAppName(this.store.chat(w.key, w.agent).terminalApp)) === app);
-    const ttys = [...new Set((await Promise.all(ours.map((w) => this.ttyOfWindow(w)))).filter((t): t is string => t !== null))];
-    if (!ttys.length) return { arranged: 0, kept: 0 };
+    const on = new Map<string, { project: string; since: number }>();
+    const ttys = await Promise.all(ours.map((w) => this.ttyOfWindow(w)));
+    ours.forEach((w, i) => ttys[i] && on.set(ttys[i], { project: w.key, since: this.windowSince(w) }));
+    if (!on.size) return { arranged: 0, kept: 0, elsewhere: 0 };
     const work = async () => {
       // Long enough for the person to answer macOS's question the first time; otherwise Terminal has to answer soon.
-      const { windows, screens, title } = await this.tidyMac.read(ttys, this.control?.note(app) ? 90_000 : 10_000);
-      const free = windows.filter((w) => !w.inDock);
-      const before = (id: number, x: number, y: number) => {
-        const p = this.windowPlaces.get(id);
-        return p && p.x === x && p.y === y ? { corner: p.corner } : {};
-      };
-      const placed = tidy(free.map((w) => ({ ...w, ...before(w.id, w.x, w.y) })), screens, title);
-      this.windowPlaces = new Map(placed.map((p) => [p.id, p]));
-      const arranged = placed.length ? await this.tidyMac.move(placed) : 0;
-      return { arranged, kept: windows.length - placed.length };
+      const { windows, screens, title } = await this.tidyMac.read([...on.keys()], this.control?.note(app) ? 90_000 : 10_000);
+      const free = windows.flatMap((w) => {
+        // The person may have put two chats into the tabs of one window: the later one counts.
+        const chat = w.ttys.flatMap((t) => on.get(t) ?? []).sort((a, b) => b.since - a.since)[0];
+        return w.inDock || !chat ? [] : [{ ...w, ...chat }];
+      });
+      const { placed, places } = tidy(free, screens, title, this.manager.names().map((p) => p.key), this.tidyPlaces);
+      this.tidyPlaces = places;
+      const seen = new Map(free.filter((w) => w.shown).map((w) => [w.id, w.at]));
+      const front = placed.map((p) => p.id).filter((id) => seen.has(id)).reverse();
+      const arranged = placed.length ? await this.tidyMac.move(placed, reorder(front, seen)) : 0;
+      // macOS does not change the order from front to back on a desktop that is not seen.
+      return { arranged, kept: windows.length - placed.length, elsewhere: placed.length - front.length };
     };
     try {
       return await (this.control ? this.control.during(app, work) : work());

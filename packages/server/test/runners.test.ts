@@ -3695,36 +3695,61 @@ describe("Terminal runs (computer use)", () => {
     expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
   });
 
-  it.skipIf(process.platform !== "darwin")("puts the chats' Terminal windows in order, and only those", { timeout: 20000 }, async () => {
+  it.skipIf(process.platform !== "darwin")("puts the chats' Terminal windows in order, the task that began last in front, and only those", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
     const mac = running.runs.tidyMac;
     const read: string[][] = [];
-    const moved: number[][] = [];
-    const windows = [
-      { id: 7, x: 1100, y: 200, w: 860, h: 499, inDock: false },
-      { id: 8, x: 1150, y: 90, w: 860, h: 499, inDock: false },
-      { id: 9, x: 300, y: 90, w: 860, h: 499, inDock: true },
+    const moved: Parameters<typeof mac.move>[] = [];
+    const box = { x: 1100, y: 200, w: 860, h: 499, inDock: false, shown: true };
+    const [one, three] = ["/dev/ttys009", "/dev/ttys010"];
+    // Terminal's second window is the person's own: it is not told of.
+    let windows = [
+      { ...box, id: 7, at: 1, ttys: [one] },
+      { ...box, id: 8, at: 3, ttys: [three] },
+      { ...box, id: 9, at: 4, ttys: [three], inDock: true },
     ];
     running.runs.tidyMac = {
       read: async (ttys) => (read.push(ttys), await new Promise((r) => setTimeout(r, 300)), { windows, screens: [{ x: 0, y: 39, w: 2056, h: 1236 }], title: 32 }),
-      move: async (placed) => (moved.push(...placed.map((p) => [p.id, p.x, p.y])), placed.length),
+      move: async (...args) => (moved.push(args), args[0].length),
     };
     const tidyUp = (token = true) => call("POST", "/api/windows/tidy", {}, token);
     try {
       expect((await tidyUp(false)).status).toBe(401);
       // No chat has a window: Terminal is not even asked.
-      expect((await tidyUp()).json).toEqual({ arranged: 0, kept: 0 });
+      expect((await tidyUp()).json).toEqual({ arranged: 0, kept: 0, elsewhere: 0 });
       expect(read).toEqual([]);
-      await setRunner("b", { provider: "claude", access: "full", terminal: true });
-      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
-      const relay = await fakeRelay(opened[0]!.file);
-      running.runs.ttyOf = async (pid) => (pid === relay.pid ? "/dev/ttys009" : null);
-      const typed = await relay.typed();
-      // Pressed twice: done once.
-      expect((await Promise.all([tidyUp(), tidyUp()])).map((r) => r.json)).toEqual(Array(2).fill({ arranged: 2, kept: 1 }));
-      expect(read).toEqual([["/dev/ttys009"]]);
-      expect(moved).toEqual([[7, 1172, 73], [8, 1196, 39]]);
-      expect(await relay.typed()).toBe(typed);
+      const begin = async (agent: string, task: string) => {
+        await setRunner(agent, { provider: "claude", access: "full", terminal: true });
+        const session = (await call("POST", `/api/projects/${key}/tasks/${task}/run`, {})).json.sessionId as string;
+        const relay = await fakeRelay(opened.at(-1)!.file);
+        await until(() => running.runs.terminals.of(key, agent)?.relay === true);
+        await hook({ chat: agent, hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+        await waitFor(task, "in_progress");
+        return { relay, session };
+      };
+      const a = await begin("a", "T1");
+      const b = await begin("b", "T3");
+      running.runs.ttyOf = async (pid) => (pid === a.relay.pid ? one : pid === b.relay.pid ? three : null);
+      const typed = await a.relay.typed();
+      // Pressed twice: done once. T3 began later: its window goes to the front, past the person's, which stays second.
+      expect((await Promise.all([tidyUp(), tidyUp()])).map((r) => r.json)).toEqual(Array(2).fill({ arranged: 2, kept: 1, elsewhere: 0 }));
+      expect(read.map((r) => r.sort())).toEqual([[one, three]]);
+      const [back, front] = [{ x: 0, y: 39 }, { x: 24, y: 73 }];
+      expect(moved).toEqual([[[{ id: 7, ...back }, { id: 8, ...front }], [{ id: 8, to: 1 }, { id: 7, to: 3 }]]]);
+      expect(await a.relay.typed()).toBe(typed);
+      // The same window goes on to another task: that one began last now, though the window is the older one.
+      await hook({ chat: "a", hook_event_name: "Stop", session_id: a.session, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T1","status":"done","summary":"Built one."}\n```' });
+      await waitFor("T1", "done");
+      await call("POST", `/api/projects/${key}/tasks/T2/run`, {});
+      await hook({ chat: "a", hook_event_name: "UserPromptSubmit", session_id: a.session, cwd: dir, prompt: "go" });
+      await waitFor("T2", "in_progress");
+      expect(opened).toHaveLength(2);
+      // The other window is on a desktop that is not seen: put at its place, and said so.
+      windows = [windows[0]!, { ...windows[1]!, shown: false }];
+      expect((await tidyUp()).json).toEqual({ arranged: 2, kept: 0, elsewhere: 1 });
+      windows = [windows[0]!, { ...windows[1]!, shown: true }];
+      await tidyUp();
+      expect(moved.at(-1)).toEqual([[{ id: 8, ...back }, { id: 7, ...front }], []]);
       // Terminal does not answer, and macOS does not allow it: said so, and the app goes on.
       running.runs.tidyMac = { ...running.runs.tidyMac, read: () => Promise.reject(new Error("Command failed: osascript")) };
       const late = await tidyUp();
