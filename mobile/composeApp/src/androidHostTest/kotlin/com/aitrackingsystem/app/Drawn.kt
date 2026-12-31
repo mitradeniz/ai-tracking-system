@@ -82,6 +82,9 @@ internal class Screen(look: Look, content: @Composable () -> Unit) {
         }
     }
 
+    /** Robolectric lays a window out and never draws it: as if it did, for what waits for that. */
+    fun draw() = activity.window.decorView.viewTreeObserver.dispatchOnDraw()
+
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
     /** The sheets too: each is a window of its own. */

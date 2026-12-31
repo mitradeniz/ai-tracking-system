@@ -50,8 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, vault: () -> Unit = {}, look: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
-    BackTo(stringResource(Res.string.back), back)
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, vault: () -> Unit = {}, look: () -> Unit = {}, back: (() -> Unit)?) = Scrolling(gap = 20) {
+    if (back != null) BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), state.away == Away.Refused, vault, onLeft) }
     // The hub does not take this phone any more: nothing else here helps, and the eye's button for it leads here.

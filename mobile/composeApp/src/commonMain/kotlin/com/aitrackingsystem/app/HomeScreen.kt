@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -45,6 +44,12 @@ import org.jetbrains.compose.resources.pluralStringResource
 /** The tasks of every project, as the eye shows them. */
 fun UiState.ring(): List<RingPart> = projects.flatMap { ringOf(it.board?.tasks.orEmpty(), it.board?.needsPerson.orEmpty()) }
 
+/**
+ * How much waits for the person: tasks, what chats ask for, and what is asked of the vault ("wanted"). Without the computer only the
+ * vault's, that works without it: of the rest nobody knows whether it still waits.
+ */
+fun UiState.waits(wanted: Int): Int = wanted + if (away != null || link == Link.Connecting) 0 else ring().count { it == RingPart.You } + projects.sumOf { it.requests.size }
+
 fun UiState.mood(): EyeMood = when {
     away != null -> EyeMood.Closed
     link == Link.Connecting -> EyeMood.Half
@@ -62,7 +67,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         val stops = state.projects.any { state.reaches(it.id) }
         // Beside the computer's name only where there is room for both: on a phone it left the name a few letters a line.
         val beside = wide && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= ROOM_FOR_STOP
-        TopRow(state, desk.phone.vault != null, if (stops && beside) stop else null, desk.go)
+        TopRow(state, if (stops && beside) stop else null) { desk.go(Place.Computers) }
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
         val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.wanted?.size ?: 0))
@@ -89,13 +94,13 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
     }
 }
 
-/** Which computer it is and how it is, a line each, and the buttons, that keep their size. In large type the lines have a row of their own. */
+/** Which computer it is and how it is, a line each, and the button that stops all, where it has room there. */
 @Composable
-internal fun TopRow(state: UiState, vault: Boolean, stop: (@Composable (Modifier) -> Unit)?, go: (Place) -> Unit) = Column(Modifier.fillMaxWidth()) {
+internal fun TopRow(state: UiState, stop: (@Composable (Modifier) -> Unit)?, computers: () -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     val c = Look.current.colors
-    val computer = @Composable { m: Modifier ->
+    Box(Modifier.weight(1f)) {
         Row(
-            m.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open)) { go(Place.Computers) }.heightIn(min = 48.dp),
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open), onClick = computers).heightIn(min = 48.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
             Dot(if (state.away != null) c.bad else if (state.link == Link.Live) c.live else c.soft)
@@ -108,13 +113,7 @@ internal fun TopRow(state: UiState, vault: Boolean, stop: (@Composable (Modifier
             Icon(Icons.Right, null, Modifier.size(14.dp), tint = c.soft)
         }
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (wide) computer(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-        stop?.invoke(Modifier)
-        if (vault) IconButton(Icons.Key, stringResource(Res.string.vault)) { go(Place.Vault) }
-        IconButton(Icons.Settings, stringResource(Res.string.settings)) { go(Place.Settings) }
-    }
-    if (!wide) computer(Modifier.fillMaxWidth())
+    stop?.invoke(Modifier)
 }
 
 private val ROOM_FOR_STOP = 480.dp

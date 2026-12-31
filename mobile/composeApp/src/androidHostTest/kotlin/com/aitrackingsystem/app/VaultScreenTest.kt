@@ -13,6 +13,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.shared.BigMemory
+import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.ChatRules
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.Confirm
@@ -41,6 +43,7 @@ import com.aitrackingsystem.shared.LooseKey
 import com.aitrackingsystem.shared.NoticeException
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
+import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.Protocol
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.Sealer
@@ -79,7 +82,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -279,6 +284,63 @@ class VaultScreenTest {
         s.shot("item")
         s.touch("Hide")
         s.waitFor("hidden") { s.texts().none { made in it } }
+    }
+
+    /** From the bar the vault is one touch away from everywhere; it is kept from pictures and locked as it was behind its own button. */
+    @Test
+    fun fromTheBarItIsKeptFromPicturesAndStaysLocked() {
+        ready()
+        val phone = object : Phone by noPhone() {
+            override val state = MutableStateFlow(UiState(UiState.Stage.Ready, link = Link.Live, projects = listOf(ProjectView("site", "Landing", BoardDoc(waiting = emptyList()), on = true))))
+            override val vault get() = model
+            override fun select(project: String?) = state.update { it.copy(selected = project) }
+            override suspend fun watchPresence() = Unit
+        }
+        val kept = Settings(object : Prefs {
+            override fun get(key: String): String? = null
+            override fun set(key: String, value: String?) = Unit
+        })
+        val s = Screen(Look.Ra) { App(phone, kept, Drafts()) }
+        fun secure() = s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        fun at(place: String) = s.nodes().any { n -> n.config.getOrNull(SemanticsProperties.Selected) == true && n.config.getOrNull(SemanticsProperties.Role) == Role.Tab && (listOf(n) + n.children).any { c -> c.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == place } || place in c.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } }
+        fun go(place: String) { s.touch(place); s.waitFor(place) { at(place) } }
+        val others = listOf("Eye: what waits for you", "Projects", "Manager", "Settings")
+        s.waitFor("the eye") { at(others[0]) }
+        for (other in others) {
+            go(other)
+            s.draw()
+            s.waitFor("$other can be pictured, as before") { !secure() }
+            go("Vault")
+            s.await("Example shop")
+            assertTrue(secure(), "the vault, from $other: a picture of it can be taken")
+            assertTrue("Back" !in s.texts(), "from the bar there is nothing to go back to but the eye")
+            s.shot("bar-vault")
+            // Locked while the person is elsewhere: nothing of it is there when they come again.
+            go(other)
+            s.draw()
+            s.waitFor("$other can be pictured") { !secure() }
+            assertTrue(s.texts().none { "Example shop" in it }, "$other: ${s.texts()}")
+            model.lock()
+            go("Vault")
+            s.await("Unlock")
+            assertTrue(secure(), "the locked vault")
+            assertTrue(s.texts().none { "Example shop" in it || "me@example.com" in it }, "${s.texts()}")
+            runBlocking { assertTrue(model.unlock()) }
+            s.await("Example shop")
+            s.activity.onBackPressedDispatcher.onBackPressed()
+            s.waitFor("the eye") { at(others[0]) }
+            s.draw()
+            s.waitFor("the eye can be pictured again") { !secure() }
+        }
+        // Its own pages go back to its list first, and then to the eye.
+        go("Vault")
+        s.touch("Example shop")
+        s.await("Edit")
+        assertTrue(secure())
+        s.activity.onBackPressedDispatcher.onBackPressed()
+        s.waitFor("the list") { "A second one" in s.texts() && at("Vault") }
+        s.activity.onBackPressedDispatcher.onBackPressed()
+        s.waitFor("the eye") { at(others[0]) }
     }
 
     @Test

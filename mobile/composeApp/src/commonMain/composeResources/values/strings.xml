@@ -25,6 +25,8 @@
     <string name="look_liquid_text">Always light</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_eye">Eye: what waits for you</string>
+    <string name="nav_eye_waits">Eye: %1$d waiting for you</string>
+    <string name="nav_many">99+</string>
     <string name="nav_manager">Manager</string>
     <string name="back">Back</string>
     <string name="settings">Settings</string>
