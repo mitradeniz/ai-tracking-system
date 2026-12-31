@@ -640,6 +640,8 @@ export class RunManager extends EventEmitter {
   private limitTimers = new Map<string, NodeJS.Timeout>();
   /** When each CLI's current 5-hour window started: its first run after the last reset. */
   private windows = new Map<string, number>();
+  /** Until when each CLI waited for its last limit, over now: a window may still show the notice of it. */
+  private resets = new Map<string, number>();
   /** The last limit each CLI hit, to tell a short rate limit from a plan's limit when it comes back. */
   private lastLimit = new Map<string, { basis: UsageLimit["basis"]; at: number }>();
 
@@ -845,9 +847,10 @@ export class RunManager extends EventEmitter {
     await this.managerUser.takeBack().catch((e) => this.emit("warning", e));
     // Limits that were running out when the app quit: wait for the rest, or go on now.
     try {
-      const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number> };
+      const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number>; resets?: Record<string, number> };
       const list = Array.isArray(saved) ? saved : (saved.limits ?? []);
       if (!Array.isArray(saved)) for (const [id, at] of Object.entries(saved.windows ?? {})) if (Number.isFinite(at)) this.windows.set(id, at);
+      if (!Array.isArray(saved)) for (const [id, at] of Object.entries(saved.resets ?? {})) if (Number.isFinite(at)) this.resets.set(id, at);
       for (const l of list) if (l && typeof l.id === "string" && Number.isFinite(l.until)) this.setLimit({ ...l, basis: l.basis ?? "message" }, false);
     } catch {
       // No limits.
@@ -2783,10 +2786,12 @@ export class RunManager extends EventEmitter {
     const runner = this.store.chat(w.key, w.agent);
     const id = limitKeyOf(runner);
     const name = PROVIDER_INFO.claude.name;
-    const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id) });
+    // The reset it names, without the minute that is waited on top.
+    const last = w.limitUntil ?? w.limitPast ?? this.limits.get(id)?.until ?? this.resets.get(id);
+    const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id), ...(last !== undefined && { past: last - 60_000 }) });
     if (!hit) return;
-    // The notice of a limit it has gone on past, drawn again as the screen changes: nothing new.
-    if (w.limitPast === hit.until) return;
+    // The notice of a limit it has gone on past, or whose reset has come, drawn again as the screen changes: nothing new.
+    if (hit.over || w.limitPast === hit.until) return;
     this.setBusy(w, false);
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
@@ -4317,7 +4322,7 @@ export class RunManager extends EventEmitter {
       // Not what Claude Code starts by itself: going on when a usage limit resets, the note that a
       // background command ended (it comes as a tag), a slash command.
       const typed = signal.message?.trim() ?? "";
-      const byItself = !typed || /^[/<]|^caveat:/i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
+      const byItself = !typed || /^[/<]|^caveat:|^your \S* ?usage limit has reset\./i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
       if (w && !byItself && !this.trackerTyped(w, typed)) {
         if (handsToManager(typed)) await this.handBack(key, task, "chat");
         // Only "ne durumda?": it stays the manager's once the chat answered.
@@ -4510,8 +4515,10 @@ export class RunManager extends EventEmitter {
   /** The limit has reset: every task parked by it goes on with its chat, then automatic dispatch resumes. */
   private async limitEnded(id: string): Promise<void> {
     this.limitTimers.delete(id);
-    if (this.closed || !this.limits.has(id)) return;
+    const limit = this.limits.get(id);
+    if (this.closed || !limit) return;
     this.limits.delete(id);
+    this.resets.set(id, limit.until);
     // A new window starts with the next run.
     this.windows.delete(id);
     await this.persistLimits();
@@ -4566,6 +4573,7 @@ export class RunManager extends EventEmitter {
     const limit = this.limits.get(id);
     if (!limit || limit.until !== until) return;
     this.limits.delete(id);
+    this.resets.set(id, until);
     this.windowsPastLimit(id);
     const timer = this.limitTimers.get(id);
     if (timer) clearTimeout(timer);
@@ -4587,7 +4595,7 @@ export class RunManager extends EventEmitter {
 
   private async persistLimits(): Promise<void> {
     try {
-      const data = { limits: [...this.limits.values()], windows: Object.fromEntries(this.windows) };
+      const data = { limits: [...this.limits.values()], windows: Object.fromEntries(this.windows), resets: Object.fromEntries(this.resets) };
       await writeFile(this.limitsFile, JSON.stringify(data, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     } catch {
       // Best effort.

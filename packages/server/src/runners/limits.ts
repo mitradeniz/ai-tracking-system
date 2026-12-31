@@ -11,6 +11,8 @@ export interface UsageLimit {
   /** Where the time comes from, for the person: "message", "codex", "window", "day", "month", "week", "rate". */
   basis: "message" | "codex" | "window" | "day" | "month" | "week" | "cycle" | "rate";
   message: string;
+  /** The reset it names has come already: a notice from before it, or a CLI that is a little late. */
+  over?: boolean;
 }
 
 /** What the tracker knows about the CLI besides its message. */
@@ -22,6 +24,8 @@ export interface LimitContext {
   recorded?: number | null;
   /** The CLI hit a limit just before too, and that wait was short. */
   again?: boolean;
+  /** The reset waited for last: a notice that names that time again, hours later, is still about it. */
+  past?: number;
 }
 
 /** Messages that mean "your plan's limit is used up, wait". Not a full context window or a too-long prompt. */
@@ -32,6 +36,9 @@ const NOT_A_LIMIT = /context (?:window|length|limit)|token limit|prompt is too l
 /** The short window of Claude Code and Codex plans. */
 const WINDOW_MS = 5 * 3_600_000;
 const RATE_MS = 2 * 60_000;
+const DAY_MS = 24 * 3_600_000;
+/** A reset this long ago is the one that just came, not tomorrow's or next year's. */
+const JUST_MS = 10 * 60_000;
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -67,8 +74,8 @@ function wall(at: number, tz: string | undefined): { y: number; mo: number; d: n
   };
 }
 
-/** The next time the clock shows h:mi (on that weekday, when given), in a time zone or locally. */
-export function nextClockTime(h: number, mi: number, weekday: number | null, tz: string | undefined, now: number): number {
+/** The next time the clock shows h:mi (on that weekday, when given), in a time zone or locally: the first one after "from". */
+export function nextClockTime(h: number, mi: number, weekday: number | null, tz: string | undefined, now: number, from = now + 30_000): number {
   let zone = tz;
   if (zone) {
     try {
@@ -80,19 +87,21 @@ export function nextClockTime(h: number, mi: number, weekday: number | null, tz:
   const w = wall(now, zone);
   // The zone's offset now: its wall clock read as UTC, minus the real time.
   const offset = Date.UTC(w.y, w.mo, w.d, w.h, w.mi, w.s) - Math.floor(now / 1000) * 1000;
-  for (let add = 0; add <= 7; add += 1) {
-    const day = (w.wd + add) % 7;
+  // From yesterday on: just after midnight, 23:58 has just been.
+  for (let add = -1; add <= 7; add += 1) {
+    const day = (w.wd + add + 7) % 7;
     if (weekday !== null && day !== weekday) continue;
     const at = Date.UTC(w.y, w.mo, w.d + add, h, mi, 0) - offset;
-    if (at > now + 30_000) return at;
+    if (at > from) return at;
   }
   return now + 24 * 3_600_000;
 }
 
 const UNIT: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
 
-/** When the limit resets, if the message says so. */
-export function resetTime(text: string, now = Date.now()): number | null {
+/** When the limit resets, if the message says so. Minutes ago, when it just did: a message does not say which day it means. */
+export function resetTime(text: string, now = Date.now(), past?: number): number | null {
+  const from = now - JUST_MS;
   // Claude Code: "Claude AI usage limit reached|1736272800".
   let m = /\|(\d{10})\b/.exec(text);
   if (m) return Number(m[1]) * 1000;
@@ -105,7 +114,7 @@ export function resetTime(text: string, now = Date.now()): number | null {
   m = /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/.exec(text);
   if (m && /reset|again|until|after/i.test(text)) {
     const at = Date.parse(m[1]!);
-    if (Number.isFinite(at) && at > now) return at;
+    if (Number.isFinite(at) && at > from) return at;
   }
   // A day: "resets on Dec 1", "renews on December 1, 2026", "until 12/1/2026" (month first).
   const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -115,8 +124,8 @@ export function resetTime(text: string, now = Date.now()): number | null {
     const day = Number(m[2] ?? m[5]);
     const year = Number(m[3] ?? m[6] ?? new Date(now).getFullYear());
     let at = new Date(year, month, day).getTime();
-    if (!m[3] && !m[6] && at <= now) at = new Date(year + 1, month, day).getTime();
-    if (Number.isFinite(at) && at > now && month >= 0 && day >= 1 && day <= 31) return at;
+    if (!m[3] && !m[6] && at <= from) at = new Date(year + 1, month, day).getTime();
+    if (Number.isFinite(at) && at > from && month >= 0 && day >= 1 && day <= 31) return at;
   }
   // "try again in 2 hours 13 minutes", "resets in 4h 30m", "retry in 34.5s".
   m = /(?:again|retry|resets?|reset|available|wait)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b[\s,]*(?:and\s+)?)+)/i.exec(text);
@@ -143,7 +152,10 @@ export function resetTime(text: string, now = Date.now()): number | null {
     if (h > 23 || mi > 59) return null;
     const weekday = m[1] ? DAYS.indexOf(m[1].toLowerCase()) : null;
     const tz = m[5] === "UTC" ? "UTC" : m[5];
-    return nextClockTime(h, mi, weekday, tz, now);
+    const at = nextClockTime(h, mi, weekday, tz, now, from);
+    // The time of the reset waited for last. A new 5-hour limit cannot name it before the next one is less than 5 hours away.
+    if (past !== undefined && at > past && (at - past) % DAY_MS === 0 && now < past + DAY_MS - WINDOW_MS) return past;
+    return at;
   }
   return null;
 }
@@ -167,9 +179,11 @@ function nextMonth(now: number): number {
 export function usageLimit(text: string, now = Date.now(), ctx: LimitContext = {}): UsageLimit | null {
   if (!text || !LIMIT.test(text) || NOT_A_LIMIT.test(text)) return null;
   const message = text.replace(/\s+/g, " ").trim().slice(0, 400);
-  const at = resetTime(text, now);
-  if (at && at > now) return { until: at + 60_000, known: true, basis: "message", message };
-  if (ctx.recorded && ctx.recorded > now) return { until: ctx.recorded + 60_000, known: true, basis: "codex", message };
+  // Refused though the reset has come: again in a moment, not a day or a window later.
+  const goOn = (at: number) => (at + 60_000 > now ? { until: at + 60_000 } : { until: now + RATE_MS, over: true });
+  const at = resetTime(text, now, ctx.past);
+  if (at && (at > now - JUST_MS || at === ctx.past)) return { ...goOn(at), known: true, basis: "message", message };
+  if (ctx.recorded && ctx.recorded > now - JUST_MS) return { ...goOn(ctx.recorded), known: true, basis: "codex", message };
   const provider = ctx.provider ?? "";
   // DeepSeek's API has no plan windows: what it refuses is a rate limit, over in minutes.
   if (provider === "deepseek") return { until: now + (ctx.again ? 15 * 60_000 : RATE_MS), known: false, basis: "rate", message };
