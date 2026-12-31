@@ -164,7 +164,7 @@ export class KeptByManager {
   }
 
   /**
-   * Keeps a note; the same words again are not added twice. "here": only on this computer. Left out, nobody said so: it
+   * Keeps a note; the same words again are not added twice, but become the person's when they add them. "here": only on this computer. Left out, nobody said so: it
    * stays where it is, and a new one is the project's only when the person wrote it. "alone": the person has no other
    * computer, and there is room for so many in all. Whether something was kept.
    */
@@ -173,25 +173,37 @@ export class KeptByManager {
     if (!clean) return false;
     const same = this.find(clean);
     if (same) {
-      // Asked for again at the computer (or with a strong key): it counts in full now. Not when the manager only repeats it by itself.
-      const full = same.by === "phone" && (by === "asked" || by === "person");
+      // The person adds it in the app: it is theirs now, whoever wrote it first. Asked for again at the computer (or with a
+      // strong key), one from a phone counts in full. Not when the manager only repeats it by itself, or for such a phone.
+      const theirs = by === "person" && same.by !== "person";
+      const full = theirs || (by === "asked" && same.by === "phone");
       const moves = here !== undefined && here !== (same.n === undefined) && (here || tellable(same.text)) && this.mayMove(same, by);
       if (moves && here) this.toHere(same);
-      if (full) same.by = "asked";
+      if (full) same.by = theirs ? "person" : "asked";
+      if (theirs) {
+        // As one that they write now: older ones of theirs make room before it, and it did not come from elsewhere.
+        same.at = this.nextTime();
+        delete same.there;
+        this.notes = [...this.notes.filter((x) => x !== same), same];
+      }
       if (moves && by === "person") same.placed = true;
       if ((full && same.n !== undefined) || (moves && !here)) this.tell(same);
       if (moves) this.makeRoom();
       return (full || moves) && this.notes.includes(same);
     }
-    // In the order they were written, also within a millisecond: the oldest one makes room first.
-    const last = Math.max(0, ...this.notes.map((x) => Date.parse(x.at)));
-    const note: Note = { text: clean, at: new Date(Math.max(Date.now(), last + 1)).toISOString(), by, ...(here !== undefined && by === "person" && { placed: true }) };
+    const note: Note = { text: clean, at: this.nextTime(), by, ...(here !== undefined && by === "person" && { placed: true }) };
     this.notes.push(note);
     if (here === false || (here === undefined && by === "person")) if (tellable(clean)) this.tell(note);
     this.makeRoom();
     // One at a time: there may be more from when there was another computer.
     if (alone) for (const x of tooMany(this.notes).slice(0, 1)) this.pushOut(x);
     return this.notes.includes(note);
+  }
+
+  /** In the order they were written, also within a millisecond: the oldest one makes room first. */
+  private nextTime(): string {
+    const last = Math.max(0, ...this.notes.map((x) => Date.parse(x.at)));
+    return new Date(Math.max(Date.now(), last + 1)).toISOString();
   }
 
   /** The person says whose a note is. Who said it stays as it is, and so does the mark of a phone. */
