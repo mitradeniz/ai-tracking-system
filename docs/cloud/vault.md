@@ -57,7 +57,7 @@ The secrets (passwords, API keys, TOTP secrets, notes); which sites and accounts
 | **Somebody with the locked phone** | read its storage | items open only with a key that stays in the phone's hardware and asks for its person at every use | |
 | **Somebody with the phone and its PIN** | add a fingerprint of their own | that ends the keys of the vault on this phone, for good (seen on Android 16; other versions [not tried](#what-the-key-trial-showed)): it opens and signs nothing any more | they see what the unlocked app shows without a finger: that there is a vault, not what is in it |
 | **Somebody who finds the recovery kit** | try to open it | it is closed with words the app made (about 77 bits), through Argon2id; without a device that is in at the hub it has nothing to open | kit *and* words together are the vault. The other phones say so when a kit is used |
-| **A website or app that looks like another** | get a password filled in | the address must match exactly, an app by its signing key too; nothing is filled into a frame of another site; an app that only says it shows a site [is not believed](#filling-in-on-the-phone) | the person can still copy a password and paste it anywhere; on an iPhone there is no other way |
+| **A website or app that looks like another** | get a password filled in | the address must be [one of the same site](#which-addresses-are-one-site), and where it is not exactly the same the person sees both; an app by its signing key too; nothing is filled into a frame of another site; an app that only says it shows a site [is not believed](#filling-in-on-the-phone) | the person can still copy a password and paste it anywhere; whoever took over another address of the same site can ask for what is there, and the person has to notice; on an iPhone there is no other way |
 | **Whoever controls what is installed on the Mac** | put another program in the service's place, or show a password window that is not the system's | [the installer's rules](#the-service-on-the-mac) | |
 
 ### Not protected from
@@ -539,24 +539,76 @@ hide or change the look of a body; any device of the hub could make the phone re
 
 ### Filling in on the phone
 
-Kasa 6 (ATS-83), on Android: `VaultFill.kt` and `VaultModel.fill` in `mobile/shared`, `Forms.kt`, `AppsHere.kt`, `FillScreen.kt` and `VaultApps.kt` in `composeApp`, `VaultFiller.kt` in `androidApp`. The person chooses this app as Android's autofill service (*Vault → Fill in passwords*).
+Kasa 6 (ATS-83), on Android: `VaultFill.kt` and `VaultModel.fill` in `mobile/shared`, `Forms.kt`, `AppsHere.kt`, `FillScreen.kt` and `VaultApps.kt` in `composeApp`, `VaultFiller.kt` in `androidApp`. Since ATS-96 it also finds what was saved for [another address of the same site](#which-addresses-are-one-site), and [keeps what was typed](#keeping-what-was-typed). The person chooses this app as Android's autofill service (*Vault → Fill in passwords*).
 
-**What happens.** In a sign-in's field Android offers *Fill in from the vault*. A tap opens a page of this app over the other one: one confirmation unlocks the vault, a second one opens the one password, and the form is filled in. Leaving the page in any way locks the vault. With several items for the place the person picks one.
+**What happens.** In a sign-in's field Android offers *Fill in from the vault*. A tap opens a page of this app over the other one: one confirmation unlocks the vault, a second one opens the one password, and the form is filled in. Leaving the page in any way locks the vault. With several items for the place the person picks one, and also when the only one is for another address of the same site.
 
 - **The offer says nothing of the vault.** It is locked while another app is in front, so nobody knows yet whether there is an item for this place, and the app keeps no list of sites that would tell: whoever holds the unlocked phone could try out which accounts the person has. So the same words stand at **every** sign-in that this app fills in, also where the vault has nothing.
-- **An item is offered only for exactly the same place**, on the page after the first confirmation. If there is none it says so, and there is no way to fill in another one all the same. The engine looks at the place once more before it asks for the second confirmation, whatever the page offered.
-- **A site** is the same when one of the item's `sites` is `https://`, has no port and no name in it, and has exactly this host: the rule of the Mac's browser. `www.shop.example.com` and `shop.example.com` are two.
+- **An item is offered only for the same place**, on the page after the first confirmation. If there is none it says so, and there is no way to fill in another one all the same. The engine looks at the place once more before it asks for the second confirmation, whatever the page offered.
+- **A site** is the same when one of the item's `sites` is `https://`, has no port and no name in it, and is [an address of the same site](#which-addresses-are-one-site): the rule of the Mac's browser.
 - **An app** is the same when package **and** signing certificate are those in the item's `apps`; an app that changed its key by Android's rules is known by its earlier ones too. A package's name alone is free for anybody as long as the real app is not on the phone. The person picks the app from those installed (*Edit → Apps*), or it comes with a file from Google.
 - **Who says which site it is.** Any app can say that a form in it is of any site. So a site counts only from nine browsers, known by package and certificate (`AppsHere.kt`, from Google's list for passkeys). In every other app a page is filled in neither by its site nor as part of the app.
 - **A part of a page from somewhere else.** The browser has to name the site of the very field that is filled in, not only of the page around it. [Chrome does since version 145](https://chromium-review.googlesource.com/c/chromium/src/+/7838001).
   An older one names the page's site for every form in it: tried with Chrome 134, a frame of `evil.example.com` in a page of `shop.example.com` got the shop's (made-up) password. So nothing is offered in such a browser. A field on a page's screen that says no site at all is not filled in either: it can be the browser's own dialog, which asks for somebody else.
 - **What Android does not tell**: the port of a page, so `https://shop.example.com:8443` gets what is for `https://shop.example.com`; and in an older browser whether the person went on to a page in spite of a wrong certificate. Chrome 162 offers nothing on such a page.
-- **Nothing is offered**: on a page without `https`; when parts of the page are from another site than the rest, whoever's the field is; for a new password, a one-time code or a card; with two password fields; on a page whose password field does not hide what is in it; when the person is in another field than those that would be filled in; and in what Android reads off an old browser's address bar.
+- **Nothing is offered**: on a page without `https`; when parts of the page are from another site than the rest, whoever's the field is; for a new password, a one-time code or a card; with two password fields; on a page whose password field does not hide what is in it; in another field than those that would be filled in; and in what Android reads off an old browser's address bar.
 - **Both confirmations are for one place.** Android has the other app start the page, so that app holds a way to start it: it is for that app's one form, cannot be changed, and the page closes at once when somebody else starts it. The answer goes to that app, and to nobody else.
 - Only the account of a sign-in in two steps takes one confirmation, as no secret is opened for it.
-- **Not built**: saving what was typed somewhere, a password made in the form, filling in the one-time code (it is copied), suggestions in the keyboard's own row.
+- **Not built**, and [what else Google's password manager does](#what-googles-password-manager-does-besides): a password made in the form, filling in the one-time code (it is copied), suggestions in the keyboard's own row.
 
 **On the iPhone nothing is filled in.** iOS takes passwords for other apps only from a *credential provider* extension with Apple's AutoFill entitlement, and Apple gives that one to paid developer accounts only ([A7](#what-the-key-trial-showed): from Apple's table, not tried). There is no such account, so there is no extension. What works there: open the item, copy the account, *Show*, *Copy*, paste. A copied text stays on that iPhone and iOS takes it out of the clipboard after 30 seconds. **What is missing** by it: no offer in the form, and nobody but the person compares the address, so a page that looks like another can still get a password pasted in. The page *Fill in passwords* says so.
+
+### Which addresses are one site
+
+ATS-96, `Suffixes.kt` and `SuffixList.kt` in `mobile/shared`; for the forms on the phone, for those of the Mac's browser and for what is kept from either, as the phone decides for all of them. Before, only exactly the same address counted, and what was saved on `www.` was not found on the page to sign in.
+
+- **Two addresses are of one site when they have the same registered domain**: `www.shop.example`, `shop.example` and `login.shop.example` find each other's items, either way round. `shop-example.com`, `shop.example.com.evil.example` and `shop.example.com.tr` are other sites than `shop.example.com`.
+- **What the domain is, the [Public Suffix List](https://publicsuffix.org/) says**, with both of its parts, also the one for private names: `a.github.io` and `b.github.io` belong to two people, and so do `a.com.tr` and `b.com.tr`. For a name that is such an ending itself, and for an ending that the list does not know, only exactly the same address counts.
+- **An item for exactly this address comes first.** For another one of the same site the person sees both, the page's and the item's, and nothing goes by itself: also the only item waits for a tap.
+- **Nothing else got looser**: `https` on both sides, no port and no name in the item's address, the browsers by package and certificate, no page with parts of another site (`login.shop.example` in a frame of `www.shop.example` is another site there), an app by its signing key.
+- **What it costs.** Whoever has one address below a domain can now ask for what was saved for another one below it: a forgotten subdomain that somebody took over, or pages of other people below a company's own domain that is not on the list. Every password manager of the usual kind takes this on; what is left is that the person sees both addresses and has to say yes.
+- **The list is in the app and never fetched**, so no server hears of it. It is version `2026-12-23_14-22-00_UTC`, 10,637 rules. `node scripts/suffixes.mjs` fetches the newest one and writes `SuffixList.kt` anew; it refuses one that is older, cut short or without the rules every version has. **To be done before each release.** An old list knows no new endings, for which then only the exact address counts; and it takes the sites below a private name that is new on the list for one.
+- **Licence**: the list is under the Mozilla Public License 2.0. That one file stays under it, with its notice, and says where it is from; the rest of the project keeps its own licence.
+
+### Keeping what was typed
+
+ATS-96, on Android 16 and newer: `VaultTyped.kt` and `VaultModel.keep` in `mobile/shared`, `Forms.kt` and `KeepScreen.kt` in `composeApp`, `VaultFiller.kt` and `VaultKeeper.kt` in `androidApp`.
+
+**What happens.** The app tells Android which fields of a form to look out for. When the form is sent, **Android itself asks** whether the password is to be kept, with the page's address. Before a yes there, this app gets nothing of what was typed. After it a page of this app opens over the other one: one confirmation unlocks the vault, the person sees address and account, and *Keep it* takes one more to sign the change, or two when an old password has to be opened to stay beside the new one.
+
+- **Where it is offered**: where the vault would fill in, by the same rules for sites, browsers and apps. Also with an empty vault, for a site it knows nothing of, and in forms for a new account or a new password. Not without a vault on this phone.
+- **For the same account the item that is there is chosen**, and gets the new password; the one before it stays beside it. For another account a new item is chosen. The person can choose otherwise, and can change account and name. An item that has this very password already is left as it is, and the app says so.
+- **Two or three passwords in one form**: the new one is what the form calls so, else what stands there twice, else the second of two. If that does not tell, nothing is kept.
+- **A sign-in in two steps**: on the page that asks only for the account nobody is asked anything. The system holds that text, and gives it along when a password is typed later in the same window on a page of the same site.
+- **Never kept**: one-time codes, and anything of a form with a card in it. Both are told by the hints a form gives and by what its fields are called, in English and Turkish; a page that names them otherwise can still have such a code offered, and the person says no.
+- **The password** is in the memory of the app only, one at a time. It is in no notification, log, view or saved state, not in what the other app gets to open the page, and the page does not show it. It is let go when the page is left in any way, and after a minute if the page does not open. *What this cannot do*: wipe the text out of memory at once; that is for the system when it needs the room. Until the person answers, Android holds what was typed, as it does for any password manager.
+- **Whether there is an item for this is not said before the vault is open**: so Android also asks when the person typed a password that the vault has.
+
+**Tried** on 31 December 2026 with made-up passwords, a trial site with many addresses, the real hub and Chromium 162 on an Android 36.1 emulator (as for [filling in](#filling-in-on-the-phone), the trial build had Chromium's certificate in its list of browsers):
+
+- Kept with no item for the site; on a page with account and password, in two steps, in a form for a new account. A new password for a known account, on another address of the site and in a form with old, new and repeated password: the item is changed, after the old password was opened.
+- Kept on `www.`, found on `login.`, and the other way round, with both addresses on the page. Not found on `shop-example.com`, nor on `two.github.io` when kept on `one.github.io`.
+- No question for a one-time code, a card, a page without `https` and a form in a foreign frame, nor after a sign-in that was filled in and sent unchanged.
+- Left with *Close* and with the Home button: nothing kept, and the password not in the app's memory any more (a dump of its Java heap). None of the made-up passwords in the app's files, the system's, the log, the notifications or what `dumpsys` says of activities and autofill.
+
+**Not tried**: a real phone, Chrome itself, a real site, a password typed into another app (tests only), and the Mac's browser with the new rule (tests only).
+
+### What Google's password manager does besides
+
+Looked at for ATS-96; not built:
+
+| Google's | here |
+|----------|------|
+| Suggestions in the keyboard's own row, with the account's name | one line under the field, without a name, as the vault is locked |
+| Fills in after one confirmation, or none | two: to open the vault, and for the password |
+| Knows which app belongs to which site ([Digital Asset Links](https://developers.google.com/digital-asset-links)) and offers one's password in the other | app and site are added to the item by hand, or come with Google's file |
+| Makes a strong password in the form for a new account | made in the app, and copied |
+| Passkeys | none |
+| *Never for this site*; no question for a password it has | a no is not remembered; Android asks again at the next sign-in |
+| Finds the account's field also where a page says nothing about it, in the first of two steps | filled in there only if the page says `username`; kept in either case |
+| Fills in on versions before Android 16 and in any browser, also inside other apps | Android 16 and newer; nine known browsers; no pages inside other apps |
+| Warns of passwords that were in a leak, of weak ones and of those used twice | no |
+| The same on every device with the account, also in Chrome on a computer without the phone | the vault's phones; the Mac's browser asks the phone; nothing on the iPhone |
 
 ### Taking in another password manager's file
 
@@ -606,7 +658,7 @@ Kasa 10 (ATS-87). The extension in the person's own browser asks the service, th
 {"v": 1, "vault": "v_…", "roster": 3, "use": "fill", "host": "shop.example.com", "epk": {}, "at": 1800000000000, "until": 1800000120000}
 ```
 
-- **`host` is the page's own, as the browser says it and not the page.** The extension asks only for `https://` without a port. The phone offers an item only if one of its `sites` is `https://`, without a port or a name in it, and has **exactly this host**: `www.shop.example.com` and `shop.example.com` are two. If nothing fits it says so, and has no button that fills in another item all the same.
+- **`host` is the page's own, as the browser says it and not the page.** The extension asks only for `https://` without a port. The phone offers an item only if one of its `sites` is `https://`, without a port or a name in it, and is **an address of [the same site](#which-addresses-are-one-site)**; if it is another one than the page's, both stand on the card. If nothing fits it says so, and has no button that fills in another item all the same.
 - **Browser and phone show the same short code**: the first 4 characters of a code made of `req`'s 32 bytes the way [a device's code](protocol.md) is. Another program of this Mac may ask at the same moment; it cannot choose its code.
 - **The answer** is the envelope `vault.fill`: `{"vault": "v_…", "req": "…", "box": {}}`. `box` is for the question's `epk`: context `aitrack-vault-release-v1`, purpose `<vault>\n<req>\nfill`, from the member's id to the service's. In it `{account, secret, code?}`, filled up to steps of 256 bytes. `code` is the one-time code of the moment; **what makes these codes is never sent.**
 - `vault.release` never answers a form, nor `vault.fill` a request of a chat: the type is signed, and the purpose is another. The release key signs these two and nothing else.
@@ -624,9 +676,9 @@ Kasa 10 (ATS-87). The extension in the person's own browser asks the service, th
 
 **On the phone**, for Android and iPhone in the same code (ATS-87-F1; `VaultBrowser.kt` in `mobile/shared` and in `composeApp`, `VaultModel.kt`). What the browser asks stands above the chats' requests, as it waits only for a short time:
 
-- **A form**: address and short code first, also while the vault is locked. Once it is open, the items for exactly this address. The only one is chosen, of several none is. If there is none, the card says so and has only *Reject*. *Fill in* takes one confirmation, and the engine looks at address, item and time once more, whatever the card offered.
+- **A form**: address and short code first, also while the vault is locked. Once it is open, the items for this site, those for exactly this address first. The only one is chosen, of several none is. If there is none, the card says so and has only *Reject*. *Fill in* takes one confirmation, and the engine looks at address, item and time once more, whatever the card offered.
 - **The one-time code goes along only when the person ticks it**, for this one form. The secret that makes the codes is closed on its own, so opening it is a second confirmation. The service says nothing of what the form wants; most ask for a code on a later page.
-- **An offer**: address and code; one confirmation opens it, then its account stands there too. The password itself is not shown. *Keep it* saves a new item (its name is the address, if the person types no other) or puts the password into an item for exactly this address: then the password before it stays beside it, and the account becomes the one that was typed in the browser, if one was. An offer whose account has signs in it that nobody sees is not opened.
+- **An offer**: address and code; one confirmation opens it, then its account stands there too. The password itself is not shown. *Keep it* saves a new item (its name is the address, if the person types no other) or puts the password into an item for this site, which is chosen already when it is of the same account: then the password before it stays beside it, and the account becomes the one that was typed in the browser, if one was. An offer whose account has signs in it that nobody sees is not opened.
 - It is kept **before** the service hears `vault.saved`. If the service does not answer, the phone says so, and the item is there.
 - *Reject* takes no confirmation and no open vault. When a question ends elsewhere, is taken back or runs out, its card goes and a line says that it ended. A lock closes an opened offer again.
 - **No yes is taken for a second after something on the page changed**, also for the chats' requests: a card that comes just now would else slide under the finger. The code stands in the system's dialog too. On an iPhone it stands there alone, without the address, as iOS writes these words into its log.
@@ -754,6 +806,7 @@ Each step tests its own; made-up secrets only. After every run the made-up secre
 | API request | redirect, DNS that changes, `..`, double encoding, a `Host` or header of the chat's; a site that sends the key back | the service's rules. What a site hides well is not found: the allowed host has to be one to trust |
 | service | end it at every step | [States](#states): nothing is done twice |
 | browser | similar address, form in a frame, changed page, a form that sends openly; chats that run as the person; the other type of answer | nothing is filled in |
+| page that takes what is typed | a site that names a field as it likes, sends a form by itself, or stands below the same domain | Android asks first, and the person sees address and account before anything is kept; the password before it stays beside the new one |
 
 ## What the key trial showed
 
@@ -858,7 +911,8 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 2 (ATS-79) | nothing; measured | done: [what it showed](#what-the-key-trial-showed) |
 | Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). Done |
 | Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **not tried on real phones** |
-| Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app. Built: [Android fills in, the iPhone copies](#filling-in-on-the-phone); [the file](#taking-in-another-password-managers-file) on both |
+| Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | match of site or app. Built: [Android fills in, the iPhone copies](#filling-in-on-the-phone); [the file](#taking-in-another-password-managers-file) on both |
+| ATS-96 | all addresses of one site, keeping what was typed | [the rule for a site](#which-addresses-are-one-site), for the phone and the Mac's browser; [keeping](#keeping-what-was-typed) on Android |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); [tried on a real Mac](../chats-user.md#state) with the example project |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried](#what-the-services-first-version-does), also [installed on a real Mac](#the-service-on-a-real-mac); restart and sleep not tried |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |
