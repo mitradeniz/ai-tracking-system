@@ -31,7 +31,7 @@ class TopRowTest {
     private fun state(name: String, seen: Long? = null) =
         UiState(UiState.Stage.Ready, projects = listOf(ProjectView("p", "Landing", BoardDoc(tasks = emptyList()), computerName = name, on = true)), link = if (seen == null) Link.Live else Link.Lost, seen = seen)
 
-    private fun row(s: UiState, look: Look = Look.Ra, large: Boolean = false) = Screen(look) { if (large) Large { TopRow(s, true, null) {} } else TopRow(s, true, null) {} }
+    private fun row(s: UiState, look: Look = Look.Ra, large: Boolean = false) = Screen(look) { if (large) Large { TopRow(s, null) {} } else TopRow(s, null) {} }
     private fun home(s: UiState) = Screen(Look.Ra) { HomeScreen(s, Desk(noPhone(), mutableStateMapOf(), MainScope(), {}, { _, _ -> }, {})) }
 
     private fun Screen.node(text: String): SemanticsNode = nodes().single { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
@@ -46,13 +46,11 @@ class TopRowTest {
                 assertEquals(name == long, r.cut(name), "$name, $look, large $large")
                 assertFalse(r.cut(how), "$how, $look, large $large")
                 r.fits(width)
-                // The buttons keep their size and their place at the edge.
-                for (b in listOf("vault", "settings")) r.button(names.getValue(live).getValue(b)).boundsInRoot.let { assertTrue(it.width >= 48f && it.height >= 48f && it.right <= width, "$b $it") }
+                // The vault and the settings are in the bar.
+                assertEquals(1, r.nodes().count { SemanticsActions.OnClick in it.config }, "${r.says()}")
             }
         }
     }
-
-    private val names = mapOf("Live" to mapOf("vault" to "Vault", "settings" to "Settings"), "Canlı" to mapOf("vault" to "Kasa", "settings" to "Ayarlar"))
 
     @Test
     fun aLineEachOnAPhone() = check(360, "Live", "Seen ${clockText(yesterday)}")

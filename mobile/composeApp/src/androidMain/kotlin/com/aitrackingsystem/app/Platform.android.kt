@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import android.view.Window
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -57,6 +58,9 @@ actual fun SystemBars(dark: Boolean, follows: Boolean) {
 /** How many parts of a window's screen want that; on the main thread only. */
 private val unpictured = WeakHashMap<Window, Int>()
 
+/** The last time that a window had no such part left: only this one lets it be pictured, not one before it whose page was drawn long ago. */
+private val left = WeakHashMap<Window, Any>()
+
 @Composable
 actual fun Unpictured() {
     val window = LocalActivity.current?.window
@@ -68,14 +72,41 @@ actual fun Unpictured() {
         }
         onDispose {
             window?.run {
-                val left = (unpictured[this] ?: 1) - 1
-                if (left > 0) unpictured[this] = left else {
+                val more = (unpictured[this] ?: 1) - 1
+                if (more > 0) unpictured[this] = more else {
                     unpictured.remove(this)
-                    clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    // The old page stays on the screen until the next one is drawn, on a slow phone for a second: not before that.
+                    val now = Any()
+                    left[this] = now
+                    whenDrawn { if (this !in unpictured && left[this] === now) clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
                 }
             }
         }
     }
+}
+
+/** Once, when what the window shows next is on the screen. While nothing is drawn it waits. */
+private fun Window.whenDrawn(then: () -> Unit) {
+    val view = decorView
+    var done = false
+    fun once() {
+        if (done) return
+        done = true
+        then()
+    }
+    // It is said when the picture was handed over, a little before it is seen: a recording had the old page for a frame more.
+    view.viewTreeObserver.registerFrameCommitCallback { view.postDelayed({ once() }, 300) }
+    // Where the system does not say that (it need not without hardware drawing): long after it began to draw.
+    view.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
+        private var seen = false
+        override fun onDraw() {
+            if (seen) return
+            seen = true
+            // It cannot be taken away from inside.
+            view.post { view.viewTreeObserver.removeOnDrawListener(this) }
+            view.postDelayed({ once() }, 1000)
+        }
+    })
 }
 
 /** The language the texts are read in from now on; null: the phone's own. */

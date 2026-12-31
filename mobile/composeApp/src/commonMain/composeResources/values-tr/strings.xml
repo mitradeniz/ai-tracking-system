@@ -23,6 +23,8 @@
     <string name="look_liquid_text">Hep açık</string>
     <string name="nav_projects">Projeler</string>
     <string name="nav_eye">Göz: seni bekleyenler</string>
+    <string name="nav_eye_waits">Göz: seni bekleyen %1$d</string>
+    <string name="nav_many">99+</string>
     <string name="nav_manager">Yönetici</string>
     <string name="back">Geri</string>
     <string name="settings">Ayarlar</string>

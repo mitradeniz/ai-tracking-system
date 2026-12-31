@@ -28,8 +28,11 @@ What it does now:
 - **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
   cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
   manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
-  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. Projects are on the eye's left, the manager on its
-  right, the settings (look, language, hub, computers and their codes) at the top.
+  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. The number
+  on the eye in the bar says how much waits, on every screen.
+- **The bar at the bottom** has five places: projects, the vault, the eye, the manager, the settings (look, language, hub,
+  computers and their codes). Each is one touch away from everywhere. Back from a place of the bar is the eye; back from a page that
+  was opened from another page is that page. A phone that cannot have a vault has the other four.
 - **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
   it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
 - **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
@@ -235,6 +238,7 @@ A debug build has the whole app on the contract's example board (`protocol/vecto
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look phone|light|dark|holo|liquid`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es vault phone` (the vault of the app itself in the bar; without it there is none),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
 `--es access off` (the computer takes no change of a chat's access), `--es requests on|newer` (what chats prepared: one of each sort, or one of a later app),

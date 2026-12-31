@@ -124,6 +124,7 @@ class LookTest {
             }
             assertTrue(contrast(ink, main) >= 4.5, "$look: a button")
             assertTrue(contrast(onBad, bad) >= 4.5, "$look: a button that ends something")
+            assertTrue(contrast(onWarn, warn) >= 4.5, "$look: how much waits, on the bar")
             assertTrue(contrast(live, bg) >= 3 && contrast(live, panel) >= 3, "$look: what is connected")
             assertNotEquals(soft, live, "$look: what is connected does not look as if it were not")
         }

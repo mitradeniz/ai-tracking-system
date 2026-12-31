@@ -132,10 +132,7 @@ fun ProjectView.shortly(): String {
 
 @Composable
 fun ProjectsScreen(state: UiState, desk: Desk) = Scrolling(gap = 14) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Title(stringResource(Res.string.nav_projects), 28.sp, Modifier.weight(1f))
-        IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
-    }
+    Title(stringResource(Res.string.nav_projects), 28.sp)
     if (state.projects.isEmpty()) {
         Text(stringResource(Res.string.home_no_projects), color = Look.current.colors.strong)
         Text(stringResource(Res.string.home_no_projects_hint))

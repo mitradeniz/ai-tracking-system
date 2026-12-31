@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -86,10 +87,10 @@ internal fun Vaulted.touched() {
 
 /**
  * The person's passwords. Nothing of it can be pictured, by the person neither, nor stands in the list of recent apps; none of it is
- * in what the system saves of the app (no rememberSaveable here).
+ * in what the system saves of the app (no rememberSaveable here). "back": null where the person came by the bar; its own pages have theirs.
  */
 @Composable
-fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, filler: Filler? = rememberFiller(), back: () -> Unit) {
+fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, filler: Filler? = rememberFiller(), back: (() -> Unit)?) {
     Unpictured()
     val v by model.view.collectAsState()
     val scope = rememberCoroutineScope()
@@ -114,7 +115,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
         model.hideShown()
         when {
             v.found != null -> model.dropKit()
-            pages.page == VaultPages.Page.List -> back()
+            pages.page == VaultPages.Page.List -> back?.invoke()
             pages.page == VaultPages.Page.Kit -> { pages.forgetKit(); pages.page = if (v.open && v.stage != VaultView.Stage.Out) VaultPages.Page.About else VaultPages.Page.List }
             pages.page == VaultPages.Page.Another -> { model.dropPhone(); pages.code = ""; pages.page = VaultPages.Page.About }
             pages.page == VaultPages.Page.Rules -> { pages.rules = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
@@ -133,8 +134,10 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
             // It stands at the top, and the button that was pressed may be far below.
             LaunchedEffect(v.problem) { if (v.problem != null) at.animateScrollTo(0) }
             Scrolling(at = at) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    BackTo(stringResource(if (pages.page == VaultPages.Page.List && v.found == null) Res.string.back else Res.string.vault)) { up() }
+                val first = pages.page == VaultPages.Page.List && v.found == null
+                if (!first || back != null || v.open && v.fresh == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!first || back != null) BackTo(stringResource(if (first) Res.string.back else Res.string.vault)) { up() }
+                    Spacer(Modifier.weight(1f))
                     if (v.open && v.fresh == null) PlainButton(stringResource(Res.string.vault_lock)) { model.lock() }
                 }
                 if (pages.page == VaultPages.Page.List || v.fresh != null || !v.open) Title(stringResource(Res.string.vault), 28.sp)
