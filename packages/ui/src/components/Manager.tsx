@@ -64,7 +64,8 @@ function ManagerNotes({ projectKey, notes, shares, onError }: { projectKey: stri
     const text = draft.trim();
     if (!text) return;
     try {
-      await api.addManagerNote(projectKey, text, shares ? onlyHere : undefined);
+      // Not ticked, nothing is said of where: a new one is the project's, and one that is only this computer's already stays so.
+      await api.addManagerNote(projectKey, text, shares && onlyHere ? true : undefined);
       setDraft("");
       setOnlyHere(false);
     } catch (e) {

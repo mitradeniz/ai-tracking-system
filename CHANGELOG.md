@@ -118,6 +118,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A rule you add in the manager's window is yours, also when the manager had written the same words before.** Until now it stayed the manager's, and could disappear when there were more than 20 notes. It is now yours on all your computers. A note that was only this computer's stays there until you move it. The same words in a message from a phone without your fingerprint change nothing.
 - A task that a chat took itself in the moment in which automatic dispatch was about to send it is not sent a second time. Before, its question could be lost on a busy computer: the board said that it was sent.
 - **A usage limit that just ended is no longer waited for until the next day.** Claude Code goes on showing "limit resets 5:40pm" when it is 5:40, and the tracker took that for 5:40 tomorrow: the task, and every other chat on that CLI, could wait a day for nothing. The notice of a limit that is over is now known as that, also hours later and after the app was started again. A run in the background or a look of the manager that ends right at the reset goes on in a minute or two. And when Claude Code goes on by itself at the reset, the task no longer says that you wrote to its chat.
 - **A rule you gave the manager no longer disappears when there are more than 20 notes** and the manager on another of your computers had written the same words by itself. It is there on all of them, and a note of the manager makes room instead. Update all your computers for this.

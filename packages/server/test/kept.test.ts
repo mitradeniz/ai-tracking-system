@@ -202,6 +202,73 @@ describe("the manager's notes on two computers", () => {
       expect(ofPerson(two)).toEqual([RULE]);
     });
 
+    const said = (k: KeptByManager) => k.list().find((n) => n.text.toLowerCase() === RULE.toLowerCase());
+
+    it.each(["manager", "asked", "phone"] as const)("the person adds what is there already by \"%s\": it is theirs on both, and stays when room is made", (by) => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, by, false);
+      settle(one, two);
+      // On the computer that only heard of it, in other capitals. The clock there stands still: the number is a new one all the same.
+      const n = two.tells(NONE).notes[0]!.n;
+      expect(two.add("no force push", "person")).toBe(true);
+      expect(two.tells(NONE).notes[0]!.n).toBeGreaterThan(n);
+      expect(said(two)).toMatchObject({ from: "person" });
+      expect(tell(two, one).notes).toBe(true);
+      for (const k of [one, two, restart(one), restart(two)]) expect([ofPerson(k), said(k)!.everyday, said(k)!.here]).toEqual([[RULE], undefined, undefined]);
+      settle(one, two);
+      // It is theirs already: nothing new.
+      expect(two.add(RULE, "person")).toBe(false);
+      at(10);
+      for (let i = 0; i < MAX_NOTES + 5; i += 1) one.add(`Fact ${i}`, "manager", false);
+      settle(one, two);
+      for (const k of [one, two]) expect([k.list().length, ofPerson(k)]).toEqual([MAX_NOTES, [RULE]]);
+    });
+
+    it("counts from when the person said it: older rules of theirs make room before it", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "manager", false);
+      at(10);
+      rules(one, MAX_NOTES - 1);
+      settle(one, two);
+      at(20);
+      expect(one.add(RULE, "person")).toBe(true);
+      at(30);
+      one.add("One more", "person");
+      settle(one, two);
+      for (const k of [one, two]) expect([k.list().length, texts(k).includes("Rule 0"), texts(k).slice(-2)]).toEqual([MAX_NOTES, false, [RULE, "One more"]]);
+    });
+
+    it("one that is only this computer's becomes the person's there, and goes to the project only when they say so", () => {
+      const [one, two] = [new KeptByManager(), new KeptByManager()];
+      one.add(RULE, "manager", true);
+      expect(one.add(RULE, "person")).toBe(true);
+      expect([one, restart(one)].map(said)).toEqual([expect.objectContaining({ from: "person", here: true }), expect.objectContaining({ from: "person", here: true })]);
+      expect(tell(one, two).notes).toBe(false);
+      expect(texts(two)).toEqual([]);
+      // The manager by itself neither moves it nor pushes it out.
+      expect(one.add(RULE, "manager", false)).toBe(false);
+      for (let i = 0; i < MAX_NOTES + 5; i += 1) one.add(`Fact ${i}`, "manager", true);
+      expect(said(one)).toMatchObject({ from: "person", here: true });
+      expect(one.add(RULE, "person", false)).toBe(true);
+      settle(one, two);
+      expect([one, two].map(ofPerson)).toEqual([[RULE], [RULE]]);
+    });
+
+    it("a phone without the fingerprint, or the manager by itself, makes no note the person's and changes nobody's", () => {
+      for (const by of ["manager", "phone", "asked", "person"] as const) for (const here of [true, false]) {
+        const [one, two] = [new KeptByManager(), new KeptByManager()];
+        one.add(RULE, by, here);
+        settle(one, two);
+        const before = [one, two].map((k) => JSON.stringify(k.file()));
+        at(10);
+        for (const again of ["phone", "manager"] as const) for (const where of [undefined, here]) expect(one.add(RULE, again, where)).toBe(false);
+        // Nor one that is to put it somewhere else, from such a phone.
+        expect(one.add(RULE, "phone", !here)).toBe(false);
+        expect(tell(one, two).notes).toBe(false);
+        expect([one, two].map((k) => JSON.stringify(k.file()))).toEqual(before);
+      }
+    });
+
     const doc = (k: KeptByManager) => JSON.stringify(keptDoc(k.tells(NONE)));
     const show = (said: string, to: KeptByManager) => to.take(cleanKept(JSON.parse(said) as Kept));
     const facts = (k: KeptByManager, name: string) => {
