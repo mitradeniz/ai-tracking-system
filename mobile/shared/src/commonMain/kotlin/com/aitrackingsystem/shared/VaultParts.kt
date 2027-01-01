@@ -333,6 +333,8 @@ data class VaultView(
     /** Changes that the hub does not have yet. "again": they have to be closed anew first, which asks the person. */
     val waiting: Int = 0,
     val again: Boolean = false,
+    /** How many items are closed anew then, as the person is asked: one that was changed twice is one, one that came and went is none. */
+    val anew: Int = 0,
     /** Of these, changes from before two lists were joined that this phone cannot open. */
     val stuck: Int = 0,
     /** Changes that would be lost if another vault, or this one anew, came onto this phone. */

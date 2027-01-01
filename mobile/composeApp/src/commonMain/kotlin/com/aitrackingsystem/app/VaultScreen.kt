@@ -414,8 +414,8 @@ internal fun Vaulted.Marks() {
     if (v.stage == VaultView.Stage.Split) TwoLists()
     if (v.stage == VaultView.Stage.Behind) Warn(stringResource(Res.string.vault_behind, v.missing.map { nameOf(it) }.joinToString(", ").ifEmpty { stringResource(Res.string.vault_behind_hub) }))
     if (v.again) Panel(edge = Look.current.colors.warn) {
-        Text(stringResource(Res.string.vault_again, v.waiting), color = Look.current.colors.strong)
-        Do(Res.string.vault_again_yes) { model.again() }
+        Text(if (v.anew > 0) stringResource(Res.string.vault_again, v.anew) else stringResource(Res.string.vault_again_none), color = Look.current.colors.strong)
+        Do(if (v.anew > 0) Res.string.vault_again_yes else Res.string.vault_again_clear) { model.again() }
     }
     if (v.stuck > 0) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_stuck, v.stuck), color = Look.current.colors.strong)
@@ -626,7 +626,8 @@ internal fun Part(title: StringResource, content: @Composable ColumnScope.() -> 
 private fun Vaulted.About() {
     Title(stringResource(Res.string.vault_about), 24.sp)
     Marks()
-    Text(hubWords(v))
+    // The warning above counts items, this the changes of them: two numbers for one thing.
+    if (v.hub != VaultHub.Same || !v.again) Text(hubWords(v))
     v.last?.let { Small(stringResource(Res.string.vault_last, clockText(it.at), nameOf(it.by))) }
     Part(Res.string.vault_kit) {
         v.tried?.let { Text(stringResource(Res.string.vault_kit_tried, clockText(it))) }
