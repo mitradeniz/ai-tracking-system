@@ -267,9 +267,9 @@ export interface InputLine {
 }
 
 /** A rule may tell how much of a long text is out of sight: "─── ↑ 11 more ───". */
-const RULE = /^─{8}|^─{3} .+ ─{3,}$/;
+export const RULE = /^─{8}|^─{3} .+ ─{3,}$/;
 /** The sign in front of the line, and what follows it. */
-const SIGN = /^([❯!])(?:\s|$)/;
+export const SIGN = /^([❯!])(?:\s|$)/;
 const ASIDE = /(?:^|\s\s|· )draft stashed$/i;
 
 /**

@@ -168,6 +168,8 @@ export interface CliLimit {
   known: boolean;
   basis: UsageLimit["basis"];
   message: string;
+  /** The window that told of it, by the run that opened it: once that works on, the limit is over, also when the app was started again since. */
+  window?: string;
 }
 
 const WINDOW_MS = 5 * 3_600_000;
@@ -2269,6 +2271,7 @@ export class RunManager extends EventEmitter {
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }), ...(input.home && { home: input.home }) });
       opened.typed = { text: asMessage(input.prompt), at: Date.now(), run: run.id };
+      if (invocation.args.includes("--resume")) opened.onlyBefore = true;
       this.nameWindow(opened);
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
@@ -2555,7 +2558,7 @@ export class RunManager extends EventEmitter {
       if (this.terminals.settled(w)) this.setBusy(w, false);
       // The plan's limit, as Claude Code says it in the window (no hook tells it).
       if (fresh) {
-        const news = this.terminals.limitNews(fresh);
+        const news = await this.terminals.limitNews(w, fresh);
         if (news.used) w.usage = news.used;
         if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
         // "Continuing automatically" says something only while the window waits for its limit.
@@ -2577,6 +2580,7 @@ export class RunManager extends EventEmitter {
       // that reset): the board follows.
       if (!w.question && this.terminals.working(w, fresh)) {
         this.setBusy(w, true);
+        w.onlyBefore = undefined;
         w.autoContinue = undefined;
         // Working again after the limit it hit (the reset came, or the person went on with extra
         // usage): the CLI no longer waits, and other chats on it get work again.
@@ -2797,21 +2801,23 @@ export class RunManager extends EventEmitter {
     const id = limitKeyOf(runner);
     const name = PROVIDER_INFO.claude.name;
     // The reset it names, without the minute that is waited on top.
-    const last = w.limitUntil ?? w.limitPast ?? this.limits.get(id)?.until ?? this.resets.get(id);
+    const last = w.limitUntil ?? w.limitsPast?.at(-1) ?? this.limits.get(id)?.until ?? this.resets.get(id);
     const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id), ...(last !== undefined && { past: last - 60_000 }) });
     if (!hit) return;
     // The notice of a limit it has gone on past, or whose reset has come, drawn again as the screen changes: nothing new.
-    if (hit.over || w.limitPast === hit.until) return;
+    if (hit.over || w.limitsPast?.includes(hit.until)) return;
     this.setBusy(w, false);
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
     // Claude Code draws the notice again as its screen changes: it is taken once.
     if (w.limitUntil === hit.until) return;
+    // Another one than it waits for: what it said before is old now.
+    this.limitOver(w);
     w.limitUntil = hit.until;
     const known = this.limits.get(id);
     if (!known || known.until !== hit.until) {
       this.lastLimit.set(id, { basis: hit.basis, at: Date.now() });
-      this.setLimit({ id, cli: name, until: hit.until, known: hit.known, basis: hit.basis, message: hit.message });
+      this.setLimit({ id, cli: name, until: hit.until, known: hit.known, basis: hit.basis, message: hit.message, window: w.run });
     }
     this.note(w, `⏳ ${name}: usage limit reached in its window; ${autoContinue ? "Claude Code goes on by itself" : "the task goes on"} at ${new Date(hit.until).toISOString()}`);
     try {
@@ -2830,10 +2836,20 @@ export class RunManager extends EventEmitter {
    */
   private pastLimit(w: LiveWindow): void {
     w.autoContinue = undefined;
-    if (w.limitUntil === undefined) return;
-    w.limitPast = w.limitUntil;
+    const id = limitKeyOf(this.store.chat(w.key, w.agent));
+    const known = this.limits.get(id);
+    // The app was started again since it told of its limit.
+    if (w.limitUntil === undefined && known?.window === w.run) w.limitUntil = known.until;
+    const until = w.limitUntil;
+    if (until === undefined) return;
+    this.limitOver(w);
+    this.liftLimit(id, until);
+  }
+
+  /** The limit it waited for is none any more: its notice drawn again says nothing new. */
+  private limitOver(w: LiveWindow): void {
+    if (w.limitUntil !== undefined) w.limitsPast = [...(w.limitsPast ?? []), w.limitUntil].slice(-20);
     w.limitUntil = undefined;
-    this.liftLimit(limitKeyOf(this.store.chat(w.key, w.agent)), w.limitPast);
   }
 
   /**
@@ -2851,8 +2867,7 @@ export class RunManager extends EventEmitter {
         // The project is no longer open: the window does not wait for anything of it.
       }
       w.autoContinue = undefined;
-      if (w.limitUntil !== undefined) w.limitPast = w.limitUntil;
-      w.limitUntil = undefined;
+      this.limitOver(w);
     }
   }
 
@@ -4229,6 +4244,7 @@ export class RunManager extends EventEmitter {
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
       this.setBusy(w, signal.event !== "stop");
+      w.onlyBefore = undefined;
       // A turn goes on there indeed (or just ended): the hooks tell from now on.
       w.wentOn = undefined;
       // Its turn ended: the spinner that turned in it is over. (Read a moment later, it would mark the
