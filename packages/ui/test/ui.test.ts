@@ -72,6 +72,8 @@ describe("a chat's Terminal window on the board", () => {
       const notes = (runners: object, agent = "b") => windowNotes(model(runners), agent, t);
       expect(notes({ windows: [{ ...window, stuck: true }] })).toEqual([t("win_stuck")]);
       expect(notes({ windows: [{ ...window, stuck: true }] }, "a")).toEqual([]);
+      expect(notes({ windows: [{ ...window, unkept: true }] })).toEqual([t("win_unkept")]);
+      expect(notes({ windows: [{ ...window, unkept: true }] }, "a")).toEqual([]);
       for (const quiet of [window, { ...window, busy: false }, { ...window, question: "Which one?" }, { ...window, watching: "CI" }]) expect(notes({ windows: [quiet] })).toEqual([]);
       expect(notes({ windows: [], left: [{ agent: "b", task: "T3" }, { agent: "b", task: "T4", used: true }, { agent: "a", task: "T1" }] })).toEqual([t("win_left", { task: "T3" }), t("win_leftUsed", { task: "T4" })]);
       expect(windowNotes({} as Parameters<typeof windowNotes>[0], "b", t)).toEqual([]);
@@ -82,6 +84,8 @@ describe("a chat's Terminal window on the board", () => {
       expect(localError(AUTOMATION_ASKS, t)).toBe(t("err_automationAsks"));
       expect(localError(AUTOMATION_REFUSED, t)).toBe(t("err_automation"));
     }
+    expect(translator("tr")("win_unkept")).toMatch(/^Disk dolu ya da yazılamıyor, bu yüzden bu sohbetin penceresinin kaydı tutulamıyor\./);
+    expect(translator("en")("win_unkept")).toMatch(/^The disk is full or cannot be written/);
     expect(translator("tr")("win_leftUsed", { task: "T4" })).toMatch(/^T4 görevinin Terminal penceresi bitti ama hâlâ açık\. Şimdi kapatma/);
   });
 });

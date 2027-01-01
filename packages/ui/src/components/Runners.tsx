@@ -383,6 +383,7 @@ export function RunnerDialog({
                       </span>
                     )}
                     {openWin.relay === false && <span className="muted block">{t("win_noRelay")}</span>}
+                    {openWin.unkept && <span className="warn small block">{t("win_unkept")}</span>}
                     {openWin.stuck && <span className="muted block">{t("win_stuck")}</span>}
                   </span>
                   <ShowWindow model={model} agent={agentId} className="btn tiny" onError={setError} />
@@ -1096,9 +1097,11 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
   if (!model.runners) return null;
   // The model that answers now: in its window, or in the run that goes on in the background.
   const running = openWin ? openWin.model : run?.usage?.model;
-  const warn = openWin?.question
-    ? t("win_asks", { q: openWin.question })
-    : openWin?.stuck
+  const warn = openWin?.unkept
+    ? t("win_unkept")
+    : openWin?.question
+      ? t("win_asks", { q: openWin.question })
+      : openWin?.stuck
       ? t("win_stuck")
       : foreign
         ? t("session_otherCli", { old: PROVIDER_LABEL[foreign] || foreign, cli: runner ? PROVIDER_LABEL[runner.provider] || runner.provider : "" })

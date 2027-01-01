@@ -6395,6 +6395,45 @@ while not os.path.exists(work + "/go"):
     await t.clean();
   });
 
+  it("says that the disk is full, does not take such a window for quiet, and may end only one with nothing left to do", { timeout: 40000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const windows = running.runs.terminals;
+    const shown = async () => (await call("GET", `/api/projects/${key}/runners`)).json.windows[0];
+    const turn = (event: string) => hook({ hook_event_name: event, session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await until(async () => (await shown())?.relay === true);
+    const w = windows.of(key, "b")!;
+    await turn("UserPromptSubmit");
+    expect(windows.mayEnd(w)).toBe(false);
+
+    await writeFile(`${relay.ctl}.full`, "");
+    await until(async () => (await shown()).unkept === true);
+    expect(running.runs.health(key)[0]).toMatchObject({ window: { busy: true, unkept: true } });
+    expect(running.runs.health(key)[0]!.quiet).toBeUndefined();
+    // Nothing of it was seen for long: it is at work all the same.
+    w.changedAt = Date.now() - 3600_000;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await shown()).busy).toBe(true);
+    await rm(`${relay.ctl}.full`);
+    await until(async () => (await shown()).unkept === undefined);
+    // With its record the old rule holds again: quiet for a minute, it is not at work. But nobody said that its turn ended.
+    w.changedAt = Date.now() - 3600_000;
+    await until(async () => (await shown()).busy === false);
+    await call("POST", "/api/report", { project: key, task: "T3", agent: "b", status: "done", summary: "Built it." });
+    expect(windows.mayEnd(w)).toBe(false);
+    await turn("PostToolUse");
+    expect(windows.mayEnd(w)).toBe(false);
+    await turn("Stop");
+    expect(windows.mayEnd(w)).toBe(true);
+    windows.setWatch(w, { what: "CI", until: Date.now() + 60_000 });
+    expect(windows.mayEnd(w)).toBe(false);
+    windows.setWatch(w);
+    await turn("UserPromptSubmit");
+    expect(windows.mayEnd(w)).toBe(false);
+  });
+
   it("shows a window Terminal draws nothing of, and an ended one that still stands, but no silent or asking chat", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });

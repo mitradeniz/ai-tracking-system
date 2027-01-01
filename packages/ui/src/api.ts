@@ -348,6 +348,8 @@ export interface RunnerState {
     next?: string;
     /** Terminal takes nothing of what the chat shows: the window looks frozen, and the chat works on. */
     stuck?: true;
+    /** What the window shows cannot be written down (the disk is full): the chat works on, and its question or limit is not seen. */
+    unkept?: true;
   }>;
   /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
   left?: Array<{ agent: string; task: string; used?: true }>;
