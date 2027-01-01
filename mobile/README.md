@@ -216,6 +216,7 @@ Keystore (`PhoneCrypto.kt`)
 What it is and protects from, and what its first version leaves out: [vault.md](../docs/cloud/vault.md#what-the-phones-first-version-does). **Made-up secrets only**, until an independent person has reviewed it.
 
 - `VaultModel` (what a person does, what goes to the hub), `VaultBook` (which rosters and changes count), `Vault` (the closed format, held to `protocol/vectors/vault.json`), `VaultKit` with `Argon2` (the recovery page), `Totp`, `Passwords`: all in `shared`, the same on both phones.
+- The list (`VaultList.kt`): the finger is asked for on the way in (`Arriving`), an item's password is copied with one touch and a finger (`VaultModel.copied`), without being shown; what was used last stands above, the search below, and the rest behind the three dots. [What is kept of that, and how](../docs/cloud/vault.md#on-the-phone).
 - Of the phone itself: `VaultKeys` (`KeystoreVaultKeys.kt`; `VaultEnclave.swift`), `VaultFiles` (a folder in no backup), `BigMemory` (Argon2id takes 256 MiB, outside the app's heap on Android).
 - What chats ask for: `VaultAsk` (the question, the rules and what cannot be approved; the same as the service's `card.rs`), `VaultChats` in `composeApp` (the request, the service, the rules before and after). [What it does and what was tried](../docs/cloud/vault.md#on-the-phone-that-approves).
 - What the browser on the Mac asks for: `VaultBrowser` in `shared` (a form, an offered password) and in `composeApp` (their cards). [What it does and what was tried](../docs/cloud/vault.md#filling-in-the-macs-browser).

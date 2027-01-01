@@ -248,6 +248,8 @@ private const val OFFER = "aitrack-vault-offer-v1"
 private fun ringPurpose(sweep: Boolean, id: String) = "${if (sweep) "sweep" else "list"}\n$id"
 private fun wrapPurpose(vault: String, item: String, part: String) = listOf(vault, item, part).joinToString("\n")
 private fun titleHeader(vault: String, item: String, key: String, n: String) = listOf(CONTENT, "list", vault, item, key, n).joinToString("\n")
+/** In the place of an item's id, and never one itself: what the person used last on this phone. It is closed like a title, and goes nowhere. */
+private const val USED = "used"
 private fun partHeader(vault: String, item: String, id: String, kind: String, by: String, n: String) = listOf(CONTENT, "part", vault, item, id, kind, by, n).joinToString("\n")
 
 /** SHA-256 over a record's payload or a body's text, exactly as sent: 43 characters. */
@@ -392,6 +394,10 @@ class VaultReader(private val sealer: Sealer) {
     fun title(vault: String, body: VaultItem, key: VaultKey): JsonObject? =
         unfilled(sealer.openClosed(key.key, body.list.n, titleHeader(vault, body.item, body.list.key, body.list.n), body.list.c))
 
+    /** What was used last, as "used" of the writer closed it. */
+    internal fun used(vault: String, closed: VaultTitle, key: VaultKey): List<String>? =
+        (unfilled(sealer.openClosed(key.key, closed.n, titleHeader(vault, USED, closed.key, closed.n), closed.c))?.get(USED) as? JsonArray)?.mapNotNull { it.string() }
+
     /** The key of one secret, with the key it is closed for: a member's, or a sweep key (its id as "to"). */
     fun partKey(vault: String, item: String, part: VaultPart, to: String, agree: (ByteArray) -> ByteArray): ByteArray? =
         part.wraps.find { it.to == to }?.let { sealer.openBox(WRAP, wrapPurpose(vault, item, part.id), part.by, it.box, to, agree) }?.takeIf { it.size == 32 }
@@ -433,6 +439,9 @@ class VaultWriter(private val sealer: Sealer, private val crypto: DeviceCrypto) 
 
     fun title(vault: String, item: String, key: VaultKey, value: JsonObject): VaultTitle =
         sealer.close(key.key, { n -> titleHeader(vault, item, key.id, n) }, filled(value, 1024)).let { VaultTitle(key.id, it.n, it.c) }
+
+    /** The items that were used last, for this phone alone. As long for one of them as for five. */
+    internal fun used(vault: String, key: VaultKey, items: List<String>): VaultTitle = title(vault, USED, key, JsonObject(mapOf(USED to JsonArray(items.map(::JsonPrimitive)))))
 
     /** Closes one secret with a new key, and that key for each phone, the kit and the sweep key of this roster: for nobody else. */
     fun part(roster: VaultRoster, item: String, by: String, kind: String, value: JsonObject): VaultPart {

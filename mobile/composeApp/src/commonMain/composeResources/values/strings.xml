@@ -784,6 +784,7 @@
     <!-- The vault -->
     <string name="vault">Vault</string>
     <string name="vault_trial_only">For trying only: put no real password in here. An independent expert has not checked the vault yet.</string>
+    <string name="vault_trial_short">For trying only: put no real password in here.</string>
     <string name="vault_soft">This phone keeps the vault's keys in software (an emulator or simulator). That is good for trying, never for secrets.</string>
     <string name="vault_what">Your passwords, on your phone. They are closed before they leave it; your computer and the hub cannot open them. It works while the computer is off.</string>
     <string name="vault_make">Set up a vault</string>
@@ -814,10 +815,13 @@
     <string name="vault_full_items">The vault is %1$d % full at the hub. Delete what you do not need: at the limit nothing new is taken.</string>
     <string name="vault_full_history">The vault's history is %1$d % full at the hub. At the limit no more changes are taken; what is there can still be opened.</string>
     <string name="vault_working">One moment…</string>
-    <string name="vault_search">Search</string>
+    <string name="vault_search">Search the vault</string>
     <string name="vault_add">Add</string>
     <string name="vault_empty">Nothing in here yet.</string>
     <string name="vault_not_found">Nothing found.</string>
+    <string name="vault_recent">Recently used</string>
+    <string name="vault_all">All · %1$d</string>
+    <string name="vault_more">More: everything else of the vault</string>
     <string name="vault_waits">Only on this phone yet</string>
     <string name="vault_conflict">Changed on two phones</string>
     <string name="vault_deleted_there">Deleted on %1$s, changed here meanwhile</string>
@@ -830,6 +834,10 @@
     <string name="vault_hide">Hide</string>
     <string name="vault_copy">Copy</string>
     <string name="vault_copied">Copied. It leaves the clipboard in 30 seconds.</string>
+    <string name="vault_copied_of">Copied: %1$s. It leaves the clipboard in 30 seconds.</string>
+    <string name="vault_copy_password">Copy the password: %1$s</string>
+    <string name="vault_copy_code">Copy the one-time code: %1$s</string>
+    <string name="vault_copy_api">Copy the API key: %1$s</string>
     <string name="vault_seconds">Closes in %1$d s</string>
     <string name="vault_code_seconds">New code in %1$d s</string>
     <string name="vault_old">Earlier passwords</string>
@@ -960,6 +968,8 @@
     <string name="vault_finger_unlock">Unlock the vault</string>
     <string name="vault_finger_unlock_text">Shows the names of your items. Each password asks on its own.</string>
     <string name="vault_finger_show">Open one secret</string>
+    <string name="vault_finger_copy">Copy one secret</string>
+    <string name="vault_finger_copy_text">It is not shown, and leaves the clipboard in 30 seconds.</string>
     <string name="vault_finger_keep">Keep the old password</string>
     <string name="vault_finger_keep_text">It is opened, to be kept beside the new one.</string>
     <string name="vault_finger_save">Save an item</string>

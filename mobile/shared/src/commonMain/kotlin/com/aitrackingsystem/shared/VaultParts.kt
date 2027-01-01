@@ -312,6 +312,8 @@ data class VaultView(
     val open: Boolean = false,
     /** Sorted by title; empty while it is locked. */
     val items: List<VaultEntry> = emptyList(),
+    /** Of these the few that the person used last on this phone, the last one first; empty while it is locked. */
+    val recent: List<VaultEntry> = emptyList(),
     val count: Int = 0,
     val phones: List<VaultPhone> = emptyList(),
     val service: VaultService? = null,

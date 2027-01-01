@@ -88,6 +88,7 @@ private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords
         VaultStep.Make -> Res.string.vault_finger_make to getString(Res.string.vault_finger_make_text)
         VaultStep.Unlock -> Res.string.vault_finger_unlock to getString(Res.string.vault_finger_unlock_text)
         VaultStep.Show -> Res.string.vault_finger_show to null
+        VaultStep.Copy -> Res.string.vault_finger_copy to getString(Res.string.vault_finger_copy_text)
         // The name of a site or a package: plain by the rules of both.
         VaultStep.Fill -> Res.string.vault_finger_fill to getString(Res.string.vault_finger_fill_text, what.where.orEmpty())
         VaultStep.Keep -> Res.string.vault_finger_keep to getString(Res.string.vault_finger_keep_text)

@@ -71,6 +71,9 @@ enum class VaultStep {
     /** Opens one secret: to show it, or to keep the password that a new one takes the place of. */
     Show, Keep,
 
+    /** Opens one secret for the clipboard, without showing it. */
+    Copy,
+
     /** Opens one password for the form of a page or an app. */
     Fill,
 

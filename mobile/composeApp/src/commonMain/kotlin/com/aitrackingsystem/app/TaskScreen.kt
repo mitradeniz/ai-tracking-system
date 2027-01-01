@@ -1,5 +1,6 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -271,8 +272,8 @@ private const val PAGE_LEAST = 0.25f
 
 /** A page that scrolls, and what stays below it. When that is too high for both, it scrolls by itself; without content it is not there. */
 @Composable
-private fun WithFoot(page: @Composable ColumnScope.() -> Unit, foot: @Composable ColumnScope.() -> Unit) = Layout({
-    Scrolling(gap = 12, content = page)
+internal fun WithFoot(page: @Composable ColumnScope.() -> Unit, gap: Int = 12, at: ScrollState = rememberScrollState(), foot: @Composable ColumnScope.() -> Unit) = Layout({
+    Scrolling(gap, at = at, content = page)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp), content = foot)
     HorizontalDivider(color = Look.current.colors.line)
 }) { (above, below, line), constraints ->
