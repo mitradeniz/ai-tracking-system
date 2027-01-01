@@ -2483,6 +2483,105 @@ class VaultModelTest {
         assertEquals(listOf("Shop 2"), a.view.items.isFor(here, true).map { it.text.title })
     }
 
+    @Test
+    fun aSecretIsCopiedAfterAYesAndNeverShown() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val e = a.add("Shop", mapOf(SecretKind.Password to VaultSecret(SECRET), SecretKind.Code to VaultSecret(CODE)))
+        val ver = e.sides.single().ver
+        suspend fun copied(kind: SecretKind = SecretKind.Password, of: String = ver) = a.model.copied(e.item, of, kind)
+        assertEquals(listOf(VaultStep.Copy), a.took { assertEquals(SECRET, copied()) })
+        assertEquals("Shop", a.asked.last().title)
+        assertNull(a.view.shown)
+        assertFalse(SECRET in a.view.toString())
+        // Of what makes the codes only the code of the moment.
+        val code = assertNotNull(copied(SecretKind.Code))
+        assertTrue(code in listOf(0, 1).map { Totp(CODE).code(nowMillis() - it * 30_000) }, code)
+        // A no, a lock while the person is asked, a version that does not count, and a part that is not there.
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertNull(copied())
+        assertEquals(Say.NotConfirmed, a.view.problem)
+        a.answer = { a.model.lock() }
+        assertNull(copied())
+        assertEquals(Say.VaultLocked, a.view.problem)
+        a.answer = {}
+        // Locked, nobody is asked either: the person would not see which item it is.
+        assertEquals(emptyList(), a.took { assertNull(copied()) })
+        assertTrue(a.model.unlock())
+        assertEquals(emptyList(), a.took { assertNull(copied(SecretKind.Note)) })
+        assertTrue(a.change(a.entry("Shop"), title = "Shop 2"))
+        assertEquals(emptyList(), a.took { assertNull(copied()) })
+        assertEquals(Say.VaultChanged, a.view.problem)
+    }
+
+    /** Which items the person uses says something of them: it opens only together with the titles, and leaves the phone in no form. */
+    @Test
+    fun whatWasUsedLastIsReadOnlyWithTheVaultOpen() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        for (t in listOf("Shop", "Mail", "Bank", "Radio")) a.add(t)
+        a.sent()
+        fun recent() = a.view.recent.map { it.text.title }
+        suspend fun copy(title: String) = a.entry(title).let { assertEquals(SECRET, a.model.copied(it.item, it.sides.single().ver, SecretKind.Password)) }
+        assertEquals(emptyList(), recent())
+        assertNull(a.files.map["used"])
+        val before = hub.sent.size
+        copy("Shop")
+        val one = a.files.map.getValue("used")
+        // Shown and filled in counts as well. Three of them are shown, the last one first.
+        a.secret("Mail")
+        a.entry("Bank").let { assertNotNull(a.model.fill(it.item, it.sides.single().ver, FillPlace.Site("shop.example.com", "com.android.chrome"), true)) }
+        assertEquals(listOf("Bank", "Mail", "Shop"), recent())
+        copy("Radio")
+        copy("Mail")
+        assertEquals(listOf("Mail", "Radio", "Bank"), recent())
+        // A no is no use.
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        a.entry("Shop").let { assertNull(a.model.copied(it.item, it.sides.single().ver, SecretKind.Password)) }
+        a.answer = {}
+        assertEquals(listOf("Mail", "Radio", "Bank"), recent())
+
+        // On the disk neither an id nor a title, nor how many there are.
+        val kept = a.files.map.getValue("used")
+        assertEquals(one.length, kept.length)
+        assertEquals(setOf("key", "n", "c"), Json.parseToJsonElement(kept).jsonObject.keys)
+        for (e in a.view.items) for (word in listOf(e.item, e.text.title)) assertFalse(word in kept, word)
+        // Nothing of it went to the hub, nor does with the next look.
+        assertEquals(before, hub.sent.size)
+        a.sent()
+        val closed = Json.parseToJsonElement(kept).jsonObject.getValue("c").jsonPrimitive.content
+        assertTrue(hub.sent.none { closed in it })
+
+        // Locked it is empty, also after the app was closed; open again it is there.
+        a.model.lock()
+        assertEquals(emptyList(), a.view.recent)
+        a.restart()
+        a.until { it.stage == VaultView.Stage.Ready }
+        assertEquals(emptyList(), a.view.recent)
+        assertTrue(a.model.unlock())
+        assertEquals(listOf("Mail", "Radio", "Bank"), recent())
+        // Also after the keys of the vault changed, and without what was deleted meanwhile.
+        assertTrue(a.model.newKit())
+        val kit = a.view.fresh!!
+        a.model.kitSaved()
+        assertTrue(a.model.tryKit(kit.text, kit.words, "Trial"), "${a.view}")
+        a.entry("Radio").let { assertTrue(a.model.delete(it.item, it.sides.map { s -> s.ver })) }
+        assertEquals(listOf("Mail", "Bank", "Shop"), recent())
+
+        // Somebody changed the file, or there is no room for it: the vault works as before.
+        a.model.lock()
+        a.files.map["used"] = kept.dropLast(8) + "AAAA\"}"
+        assertTrue(a.model.unlock())
+        assertEquals(emptyList(), recent())
+        a.files.full = true
+        copy("Bank")
+        assertEquals(listOf("Bank"), recent())
+        a.files.full = false
+        assertNull(a.view.problem)
+        assertTrue(a.model.remove())
+        assertNull(a.files.map["used"])
+    }
+
     /** What was typed on the phone: as a new item, or in the one that is there; only for its place, and only with the vault open. */
     @Test
     fun whatWasTypedIsKeptByThePersonOnly() = runBlocking {

@@ -78,7 +78,12 @@ class VaultModel(
     private var torn = false
 
     /** The list keys by their id, and the titles they opened. Each unlocking is another object: what was begun before a lock does not go on after it. */
-    private class Unlocked(val keys: Map<String, VaultKey>) { val texts = mutableMapOf<String, VaultText>() }
+    private class Unlocked(val keys: Map<String, VaultKey>) {
+        val texts = mutableMapOf<String, VaultText>()
+
+        /** What was used last, once it was read. */
+        var used: List<String>? = null
+    }
     @Volatile private var unlocked: Unlocked? = null
 
     /** How often it was locked from outside: what the person was asked before that does not open it after. */
@@ -265,7 +270,7 @@ class VaultModel(
                 fresh = v.fresh.takeIf { !over }, problem = if (over) Say.VaultOldKit else v.problem,
                 service = service()?.let { m -> VaultService(m.kid, book.rosters.first { it.member(m.kid) != null }.at) }, code = if (book.empty) "" else reader.code(book.rosterRecords.first()),
                 asks = asks.map { asked(it, u) }, browser = browser, offered = v.offered?.takeIf { it.req == offered?.first }, settled = settled.toSet(),
-                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = unfinished(), soft = keys.soft, open = u != null, items = entries, count = counts.size,
+                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = unfinished(), soft = keys.soft, open = u != null, items = entries, recent = if (u == null) emptyList() else usedIn(u).mapNotNull { id -> entries.find { it.item == id } }.take(SHOWN_USED), count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size + apart.size - stuck, again = stale && note.waits.isNotEmpty() || apart.size > stuck, stuck = stuck, unsent = if (stage == VaultView.Stage.Out) note.waits.size + apart.size else 0,
                 let = let(), asked = note.asked?.let { VaultAsked(reader.code(it), askedUntil) }, split = if (stage == VaultView.Stage.Split) splitNow() else null, unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
@@ -407,7 +412,7 @@ class VaultModel(
         // What is asked stays, without what the phone knows of the item.
         fun closed(a: VaultAsk) = VaultAsk(a.question, if (a.state == AskState.Closed || a.state == AskState.Changed) a.state else AskState.Locked)
         // That a question of the browser ended stays: it names only the address, which stood there while locked, too.
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, guest = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed), held = it.held.map { h -> h.copy(title = null) }) }
+        _view.update { it.copy(open = false, items = emptyList(), recent = emptyList(), toChange = emptyList(), shown = null, found = null, guest = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed), held = it.held.map { h -> h.copy(title = null) }) }
     }
 
     /** The person did something on its screens. */
@@ -501,8 +506,23 @@ class VaultModel(
         }
         // Locked between the two: then it was not cleared by that.
         if (unlocked !== u) hideShown()
+        used(item, u)
         true
     } ?: false
+
+    /**
+     * One secret for the clipboard, after the person's yes: it stands in no view. Of a one-time code it is the code of the moment.
+     * Null: nothing is to be copied. Only with the vault open, as the person has to see which item it is.
+     */
+    suspend fun copied(item: String, ver: String, kind: SecretKind): String? = doing {
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val p = part(item, ver, kind)
+        val s = secret(item, p, partKey(item, p, Confirm.Vault(VaultStep.Copy, titleOf(ver, u).title)))
+        still(u)
+        val text = if (kind == SecretKind.Code) (Totp.of(s.secret, s.digits, s.period) ?: throw NoticeException(Say.VaultBroken)).code(clock()) else s.secret
+        used(item, u)
+        text
+    }
 
     /**
      * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for this place, was changed
@@ -517,7 +537,7 @@ class VaultModel(
         val p = part(item, ver, SecretKind.Password)
         val key = partKey(item, p, Confirm.Vault(VaultStep.Fill, text.title, where = place.name))
         still(u)
-        Filled(text.account, secret(item, p, key).secret)
+        Filled(text.account, secret(item, p, key).secret).also { used(item, u) }
     }
 
     /**
@@ -536,6 +556,23 @@ class VaultModel(
             val text = fitting(place, over.first, over.second, u).second
             if (write(VaultDraft(over.first, over.second, text.title, account.ifBlank { text.account }, text.sites, text.tags, password), unlessSame = true)) KeptAs.Changed else KeptAs.Same
         }
+    }
+
+    /** What was used last, out of its closed file. One that does not open is as good as none. */
+    private fun usedIn(u: Unlocked): List<String> = u.used ?: if (book.empty) emptyList() else runCatching {
+        files.read(USED)?.let { json.decodeFromString(VaultTitle.serializer(), it) }?.let { t -> u.keys[t.key]?.let { reader.used(book.newest.vault, t, it) } }
+    }.getOrNull().orEmpty().also { u.used = it }
+
+    /**
+     * Notes that the person used this item: which ones they use says something of them. So it is kept closed with the key of the titles, opens
+     * only together with them, and stays on this phone. Nothing depends on it: not written, it is only not shown the next time.
+     */
+    private fun used(item: String, u: Unlocked) {
+        val all = (listOf(item) + usedIn(u)).distinct().take(MOST_USED)
+        if (all == u.used) return
+        u.used = all
+        val key = u.keys[book.newest.body.list.id] ?: return
+        runCatching { files.write(USED, json.encodeToString(VaultTitle.serializer(), writer.used(book.newest.vault, key, all))) }
     }
 
     fun hideShown() = _view.update { it.copy(shown = null) }
@@ -1274,6 +1311,7 @@ class VaultModel(
             }
         }
         answer(req, q.host, to, "vault.answer", signed, VaultSaid.What.Filled)
+        used(item, u)
         true
     } ?: false
 
@@ -2123,6 +2161,11 @@ class VaultModel(
         const val CHANGES = "changes"
         const val NOTE = "note"
         const val BODY = "b-"
+        const val USED = "used"
+
+        /** Kept, and shown of these: some of them may be deleted meanwhile. */
+        const val MOST_USED = 5
+        const val SHOWN_USED = 3
         const val AT_ONCE = 100
 
         /** The hub takes no more (docs/cloud/vault.md). */

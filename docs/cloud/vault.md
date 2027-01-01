@@ -251,6 +251,15 @@ used, and never in a log, a notification, a saved state, or a picture of the scr
 **An iPhone lets no app forbid a screenshot**: there the vault hides itself while the screen is recorded or shown elsewhere, and after a screenshot it closes the secret and asks to delete the picture.
 The list key is in memory while the vault is unlocked: until the app leaves the front, or 2 minutes without a touch. A secret is shown for 30 seconds. What is copied is marked as sensitive and taken out of the clipboard after 30 seconds.
 
+**From the list to the clipboard** (ATS-97-F6). Whoever comes to the vault, or back to the app while it stands there, is asked for the finger at once; after a no there is *Unlock*, and no second question by itself. The button at an item then copies its password (without one: its one-time code of the moment, or its API key) after a finger of its own, as before. What is different: it is
+opened for the clipboard only and stands in no view, so nobody who looks on sees it. A no, a lock while the finger is asked for, and an item that was changed meanwhile copy nothing. Of an item in conflict nothing is copied from the list, as its name does not say which of the two it would be.
+
+**What was used last** stands above the list: the last three items that the person copied, showed or filled in. Which ones those are says something of the person, so it is never in clear outside the open vault: the phone keeps the ids of five at most in a file `used` beside the closed copy, closed with the list key like a title (`VaultTitle`, with the word `used` in the place of the item's id, which no
+item can have), and filled up so that its length does not say how many there are. It is no record and no body: no hub, other phone, service, notification or log gets it, and no backup has it. It is not signed: whoever could write into the app's folder could put an older one back or spoil it, and then other items stand on top, or none. **What it does tell** somebody who reads the phone's storage: that there is one, and by the file's date when
+the vault was used last. It goes with the vault when the phone is taken out.
+
+Tried on an Android 16 (36.1) emulator with a made-up item and the system's own dialog (2027-01-01): a no copied nothing and wrote no `used`; after a yes the made-up password could be pasted in another app after 5 seconds and not any more after 34; a picture of the screen was black; the password was neither in the log nor in the app's files. Not tried on a real phone, and on the iPhone only compiled.
+
 ## Two phones write
 
 Phones write without asking each other, also without a connection. The rule:

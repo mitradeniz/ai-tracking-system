@@ -105,6 +105,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 private const val SECRET = "Made-up-4711"
+private const val MORE = "More: everything else of the vault"
 
 /** The vault's screens on the real engine, with keys that ask nobody and a hub that is not one. Made-up secrets only. */
 @RunWith(RobolectricTestRunner::class)
@@ -141,6 +142,10 @@ class VaultScreenTest {
     @Volatile private var signsLeft: Int? = null
     /** The person does not say yes. */
     @Volatile private var declines = false
+    /** How often a finger was asked for to open something. */
+    /** What happens while it is asked for. */
+    @Volatile private var meanwhile: () -> Unit = {}
+    private val fingers = java.util.concurrent.atomic.AtomicInteger()
     private val pages = VaultPages()
 
     private val model by lazy {
@@ -164,7 +169,7 @@ class VaultScreenTest {
             override fun openX963() = open?.publicX963
             override fun releaseX963() = release?.publicX963
             override fun make(by: String) { open = Loose.looseKey(); release = Loose.looseKey() }
-            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = if (declines) throw NoticeException(Say.NotConfirmed) else Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = if (fingers.incrementAndGet() > 0 && declines) throw NoticeException(Say.NotConfirmed) else meanwhile().let { Loose.looseAgree((open ?: throw KeyGone()).half, peerX963) }
             override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = FakeVaultService.release(Loose, open ?: throw KeyGone(), release!!, peerX963, payload)
             override fun forget() { open = null; release = null }
         }, object : VaultFiles {
@@ -192,12 +197,13 @@ class VaultScreenTest {
         }
     }
 
+    /** Drawn for once. What is new on a page whose size stays gets its place only then. */
+    private fun Screen.drawn(): Bitmap = activity.window.decorView.let { v -> Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) } }
+
     /** To be looked at: AITRACK_SHOTS names a folder for the pictures. */
     private fun Screen.shot(name: String) {
         val to = System.getenv("AITRACK_SHOTS") ?: return
-        val v = activity.window.decorView
-        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        v.draw(Canvas(b))
+        val b = drawn()
         File(to, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -218,6 +224,12 @@ class VaultScreenTest {
     private fun Screen.pick(name: String) {
         fun under(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::under)
         nodes().first { n -> SemanticsProperties.Selected in n.config && under(n).any { u -> u.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == name } } }.config[SemanticsActions.OnClick].action!!.invoke().let(::assertTrue)
+    }
+
+    /** With "declines": the vault asked for the finger by itself, was told no, and is locked. From then on it is a yes. */
+    private fun Screen.saidNo() {
+        waitFor("the button to unlock") { !model.view.value.busy && "Unlock" in texts() && SemanticsProperties.Disabled !in button("Unlock").config }
+        declines = false
     }
 
     private fun Screen.await(text: String) = waitFor(text) { text in texts() }
@@ -250,7 +262,7 @@ class VaultScreenTest {
         s.shot("words")
         model.kitSaved()
         s.await("Try it")
-        assertFalse(s.texts().any { it == "Add" }, "nothing can be added before the recovery was tried")
+        assertFalse("Add" in s.says(), "nothing can be added before the recovery was tried")
         pages.kitText = "Printed:\n${kit.text}"
         s.write("The six words", kit.words.reversed().joinToString(" "))
         s.waitFor("the page") { "The page is open." in s.texts() }
@@ -260,7 +272,7 @@ class VaultScreenTest {
         s.write("The six words", kit.words.joinToString("\n") { it.uppercase() })
         s.waitFor("the new words, and no more work") { !model.view.value.busy && s.nodes().any { kit.words.first().uppercase() in (it.config.getOrNull(SemanticsProperties.EditableText)?.text ?: "") } }
         s.touch("Try it")
-        s.await("Add")
+        s.waitFor("the list") { "Add" in s.says() }
         assertEquals("", pages.kitWords)
         assertEquals(null, pages.kitText)
 
@@ -324,11 +336,12 @@ class VaultScreenTest {
             s.waitFor("$other can be pictured") { !secure() }
             assertTrue(s.texts().none { "Example shop" in it }, "$other: ${s.texts()}")
             model.lock()
+            declines = true
             go("Vault")
-            s.await("Unlock")
+            s.saidNo()
             assertTrue(secure(), "the locked vault")
             assertTrue(s.texts().none { "Example shop" in it || "me@example.com" in it }, "${s.texts()}")
-            runBlocking { assertTrue(model.unlock()) }
+            s.touch("Unlock")
             s.await("Example shop")
             s.activity.onBackPressedDispatcher.onBackPressed()
             s.waitFor("the eye") { at(others[0]) }
@@ -346,6 +359,125 @@ class VaultScreenTest {
         s.waitFor("the eye") { at(others[0]) }
     }
 
+    private val copyShop = "Copy the password: Example shop"
+    private val clips get() = org.robolectric.RuntimeEnvironment.getApplication().getSystemService(android.content.ClipboardManager::class.java)
+    private fun clip() = clips.primaryClip?.getItemAt(0)?.text?.toString()
+
+    /** The finger for the vault by itself, one touch, the finger for the one password: and it is nowhere on the screen. */
+    @Test
+    fun aPasswordIsCopiedFromTheListWithOneTouch() {
+        ready()
+        model.lock()
+        fingers.set(0)
+        val s = screen()
+        s.waitFor("open without a touch") { copyShop in s.says() }
+        assertEquals(1, fingers.get())
+        s.touch(copyShop)
+        s.waitFor("copied") { s.texts().any { it == "Copied: Example shop. It leaves the clipboard in 30 seconds." } }
+        assertEquals(2, fingers.get())
+        assertEquals(SECRET, clip())
+        assertTrue(s.nodes().none { n -> n.config.toString().contains(SECRET) }, "it is shown or read out")
+        assertEquals(null, model.view.value.shown)
+        // Marked, so that the system does not show it either, and the page cannot be pictured, its menu neither.
+        assertTrue(clips.primaryClipDescription!!.extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+        assertTrue(s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        s.shot("copied")
+        s.touch(MORE)
+        for (v in android.view.inspector.WindowInspector.getGlobalWindowViews()) (v.layoutParams as? WindowManager.LayoutParams)?.let { assertTrue(it.flags and WindowManager.LayoutParams.FLAG_SECURE != 0, "a window without protection: $it") }
+        s.shot("more")
+        s.touch("Cancel")
+        // Gone after half a minute, and the word about it.
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(CLIP_MS))
+        assertEquals(null, clip())
+        s.waitFor("no word of it any more") { s.texts().none { it.startsWith("Copied") } }
+    }
+
+    @Test
+    fun aNoCopiesNothingAndIsNotAskedAgain() {
+        ready()
+        model.lock()
+        clips.clearPrimaryClip()
+        declines = true
+        fingers.set(0)
+        val s = screen()
+        s.waitFor("asked") { fingers.get() == 1 && !model.view.value.busy }
+        s.await("Unlock")
+        val idle = { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5)) }
+        idle()
+        assertEquals(1, fingers.get(), "after a no the button is there, and no other question")
+        assertTrue(s.texts().none { it.startsWith("Not confirmed") || "Example shop" in it })
+        // The dialog of the finger only pauses the app; whoever left it and comes back is asked.
+        val life = s.activity.lifecycle as androidx.lifecycle.LifecycleRegistry
+        life.currentState = androidx.lifecycle.Lifecycle.State.STARTED
+        life.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+        idle()
+        assertEquals(1, fingers.get())
+        declines = false
+        life.currentState = androidx.lifecycle.Lifecycle.State.CREATED
+        life.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+        s.waitFor("open again") { copyShop in s.says() }
+        assertEquals(2, fingers.get())
+
+        declines = true
+        s.touch(copyShop)
+        s.waitFor("the no is said") { s.texts().any { it.startsWith("Not confirmed") } }
+        assertEquals(3, fingers.get())
+        assertEquals(null, clip())
+        assertTrue(s.texts().none { it.startsWith("Copied") || it == "Recently used" })
+        // Locked while the finger is asked for: nothing, either.
+        declines = false
+        meanwhile = { model.lock() }
+        s.touch(copyShop)
+        s.await("Unlock")
+        idle()
+        assertEquals(null, clip())
+    }
+
+    /** With a page that waits to be tried, or a file that was picked, the page itself asks for the finger when it needs it. */
+    @Test
+    fun theFingerIsNotAskedForWhereNothingIsToBeUnlocked() {
+        val s = screen()
+        s.await("Set up a vault")
+        assertEquals(0, fingers.get())
+        ready()
+        model.lock()
+        fingers.set(0)
+        pages.page = VaultPages.Page.Take
+        screen().run { await("Choose the CSV file") }
+        assertEquals(0, fingers.get())
+    }
+
+    /** The search is below the list and the last used above it; neither is there while it is locked. */
+    @Test
+    @Config(qualifiers = "en-w390dp-h700dp-mdpi")
+    fun theLastUsedStandAboveAndTheSearchBelow() {
+        ready()
+        runBlocking { for (n in 1..12) add("Site $n", "site$n.example.com") }
+        val s = screen()
+        s.waitFor("the list") { copyShop in s.says() }
+        assertTrue("Recently used" !in s.texts())
+        // A note is not copied from here.
+        assertTrue(s.says().none { it.startsWith("Copy") && "A second one" in it })
+        fun place(what: String) = s.nodes().first { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == what } }.boundsInRoot
+        val search = s.field().boundsInRoot
+        assertTrue(search.bottom <= 700 && search.top > 600, "$search")
+        s.touch(copyShop)
+        s.await("Recently used")
+        assertEquals(2, s.texts().count { it == "Example shop" })
+        s.drawn()
+        val order = listOf("Recently used", "Example shop", "All · 15").map { place(it).top }
+        assertEquals(order.filter { it > 0 }.sorted().distinct(), order, "$order")
+        s.shot("recent")
+        s.write("site 7")
+        s.waitFor("only what is searched for") { "Site 7" in s.texts() && "Site 8" !in s.texts() && "Recently used" !in s.texts() }
+        s.drawn()
+        assertTrue(place("Site 7").let { it.top > 0 && it.bottom < 300 }, "at the top, over the keyboard: ${place("Site 7")}")
+        s.touch("Lock")
+        s.await("Unlock")
+        assertTrue(s.texts().none { it == "Recently used" || "shop" in it || "Site" in it }, "${s.texts()}")
+        assertEquals("", pages.typed)
+    }
+
     @Test
     fun whatIsLockedIsNotOnTheScreenNorInWhatTheSystemSaves() {
         ready()
@@ -353,7 +485,7 @@ class VaultScreenTest {
         s.await("Example shop")
         assertTrue(s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         s.shot("list")
-        s.write("Search", "exam")
+        s.write("Search the vault", "exam")
         s.waitFor("only what is searched for") { "A second one" !in s.texts() }
         s.touch("Example shop")
         s.await("Edit")
@@ -398,6 +530,7 @@ class VaultScreenTest {
         ready()
         val s = screen()
         s.await("Example shop")
+        s.touch(MORE)
         s.touch("Phones and recovery")
         s.await("Let another phone in")
         s.touch("Let another phone in")
@@ -541,7 +674,7 @@ class VaultScreenTest {
         ago = 180 * 24 * 3_600_000L
         ready()
         val s = screen()
-        s.await("Add")
+        s.waitFor("the list") { "Add" in s.says() }
         assertTrue(s.texts().none { it.startsWith("You tried the recovery page last on") })
     }
 
@@ -764,7 +897,7 @@ class VaultScreenTest {
         s.write("The six words", kit.words.joinToString(" "))
         s.waitFor("both there") { SemanticsProperties.Disabled !in s.button("Try it").config }
         s.touch("Try it")
-        s.waitFor("ready again") { "Try the recovery page" !in s.texts() && "Add" in s.texts() && SemanticsProperties.Disabled !in s.button("Add").config }
+        s.waitFor("ready again") { "Try the recovery page" !in s.texts() && "Add" in s.says() && SemanticsProperties.Disabled !in s.button("Add").config }
     }
 
     @Test
@@ -1070,7 +1203,8 @@ class VaultScreenTest {
     fun aFileIsTakenInAndThePersonIsToldToDeleteIt() {
         ready()
         val s = screen()
-        s.await("Take in passwords from a file")
+        s.waitFor("the list") { "Add" in s.says() }
+        s.touch(MORE)
         s.touch("Take in passwords from a file")
         s.await("This file has all your passwords in clear")
         s.shot("take")
@@ -1093,6 +1227,7 @@ class VaultScreenTest {
         s.touch("To the vault")
         s.await("Wiki")
 
+        s.touch(MORE)
         // Once it was looked at, it does not wait behind the lock.
         s.touch("Take in passwords from a file")
         s.await("Choose the CSV file")
@@ -1184,8 +1319,9 @@ class VaultScreenTest {
     fun aRequestIsShownWholeAndApprovedOnlyWithTheVaultOpen() {
         withService()
         model.lock()
+        declines = true
         val s = screen()
-        s.await("Unlock")
+        s.saidNo()
         asks(service.question("POST", "/v1/things?a=1", 3, mapOf("body" to buildJsonObject { put("type", "application/json"); put("text", "{\"a\":\u202e1}") })))
         s.await("api.example.com")
         val locked = s.texts()
@@ -1249,8 +1385,9 @@ class VaultScreenTest {
         withService()
         add("Lookalike", "https://shop-example.com")
         model.lock()
+        declines = true
         val s = screen()
-        s.await("Unlock")
+        s.saidNo()
         val q = browses()
         s.await("Your browser asks for a password")
         for (t in listOf("shop.example.com", q.code, "The same address and code stand in your browser. If yours are different, reject it.", "Unlock the vault to see whether something in it is for this address.")) assertTrue(t in s.texts(), "$t in ${s.texts()}")
@@ -1466,7 +1603,8 @@ class VaultScreenTest {
     fun theServiceIsLetInWithItsCode() {
         ready()
         val s = screen()
-        s.await("Chats and the service on your Mac")
+        s.waitFor("the list") { "Add" in s.says() }
+        s.touch(MORE)
         s.touch("Chats and the service on your Mac")
         s.await("Let the service in")
         assertTrue(SemanticsProperties.Disabled in s.button("Let the service in").config)

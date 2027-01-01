@@ -772,6 +772,7 @@
     <!-- The vault -->
     <string name="vault">Kasa</string>
     <string name="vault_trial_only">Yalnız denemek için: buraya gerçek şifre koyma. Kasayı henüz bağımsız bir uzman incelemedi.</string>
+    <string name="vault_trial_short">Yalnız denemek için: buraya gerçek şifre koyma.</string>
     <string name="vault_soft">Bu telefon kasa anahtarlarını yazılımda tutuyor (emülatör ya da simülatör). Denemeye yarar, gizli bilgi için olmaz.</string>
     <string name="vault_what">Şifrelerin telefonunda durur. Telefondan kapalı çıkar; bilgisayarın ve hub açamaz. Bilgisayar kapalıyken de çalışır.</string>
     <string name="vault_make">Kasa kur</string>
@@ -802,10 +803,13 @@
     <string name="vault_full_items">Hub'daki kasa yeri %%1$d dolu. Gerekmeyenleri sil: sınıra gelince yeni bir şey alınmaz.</string>
     <string name="vault_full_history">Kasanın hub'daki geçmişi %%1$d dolu. Sınıra gelince yeni değişiklik alınmaz; içindekiler yine açılır.</string>
     <string name="vault_working">Bir saniye…</string>
-    <string name="vault_search">Ara</string>
+    <string name="vault_search">Kasada ara</string>
     <string name="vault_add">Ekle</string>
     <string name="vault_empty">Henüz kayıt yok.</string>
     <string name="vault_not_found">Bulunamadı.</string>
+    <string name="vault_recent">Son kullanılan</string>
+    <string name="vault_all">Hepsi · %1$d</string>
+    <string name="vault_more">Diğer: kasayla ilgili her şey</string>
     <string name="vault_waits">Henüz yalnız bu telefonda</string>
     <string name="vault_conflict">İki telefonda değişti</string>
     <string name="vault_deleted_there">%1$s üzerinde silindi, bu arada değiştirildi</string>
@@ -818,6 +822,10 @@
     <string name="vault_hide">Gizle</string>
     <string name="vault_copy">Kopyala</string>
     <string name="vault_copied">Kopyalandı. 30 saniye sonra panodan silinir.</string>
+    <string name="vault_copied_of">Kopyalandı: %1$s. 30 saniye sonra panodan silinir.</string>
+    <string name="vault_copy_password">Şifreyi kopyala: %1$s</string>
+    <string name="vault_copy_code">Tek kullanımlık kodu kopyala: %1$s</string>
+    <string name="vault_copy_api">API anahtarını kopyala: %1$s</string>
     <string name="vault_seconds">%1$d sn sonra kapanır</string>
     <string name="vault_code_seconds">%1$d sn sonra yeni kod</string>
     <string name="vault_old">Eski şifreler</string>
@@ -948,6 +956,8 @@
     <string name="vault_finger_unlock">Kasanın kilidini aç</string>
     <string name="vault_finger_unlock_text">Kayıtlarının adları görünür. Her şifre ayrıca sorulur.</string>
     <string name="vault_finger_show">Bir gizliyi aç</string>
+    <string name="vault_finger_copy">Bir gizliyi kopyala</string>
+    <string name="vault_finger_copy_text">Ekranda gösterilmez, 30 saniye sonra panodan silinir.</string>
     <string name="vault_finger_keep">Eski şifreyi sakla</string>
     <string name="vault_finger_keep_text">Yenisinin yanında saklanmak için açılır.</string>
     <string name="vault_finger_save">Kaydı kaydet</string>
