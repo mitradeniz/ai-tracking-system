@@ -148,7 +148,7 @@ internal fun AskLines(asks: List<Ask>, state: UiState, desk: Desk) = Panel(edge 
 private const val MOST_LINES = 4
 
 @Composable
-private fun Ask.line(): String = when (this) {
+internal fun Ask.line(): String = when (this) {
     is Ask.Request -> requestWords(request).let { (what, args) -> stringResource(what, *args.toTypedArray()) }
     is Ask.Question -> waiting.question?.let { waiting.line(reasonText(it)) } ?: view.taskOf(waiting)?.title ?: stringResource(whatWords(waiting.kind))
 }

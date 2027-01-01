@@ -37,9 +37,7 @@ private val LookChoice.more: StringResource?
 
 /** Light, dark or as the phone is, and the looks that are always one of them. The whole app is in what is chosen, at once. */
 @Composable
-fun LookScreen(settings: Settings, back: () -> Unit) = Scrolling(gap = 20) {
-    BackTo(stringResource(Res.string.settings), back)
-    Title(stringResource(Res.string.set_look), 28.sp)
+fun LookScreen(settings: Settings, from: String = stringResource(Res.string.settings), back: () -> Unit) = SettingsPage(stringResource(Res.string.set_look), from, back) {
     Box(Modifier.fillMaxWidth(), Alignment.Center) { Eye(EXAMPLE_RING, EyeMood.Watching, if (wide) 132.dp else 96.dp, spoken = false) }
     Choices(listOf(LookChoice.Phone, LookChoice.Light, LookChoice.Dark), settings)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

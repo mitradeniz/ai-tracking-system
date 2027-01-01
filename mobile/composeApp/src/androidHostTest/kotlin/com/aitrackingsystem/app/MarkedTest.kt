@@ -48,7 +48,7 @@ class MarkedTest {
     @Test
     fun whatIsCopiedHasItsMarks() {
         val s = Screen(Look.Ra) { ChatScreen(view, state, noPhone(), Drafts()) }
-        // The last one on the screen is the answer's.
+        s.touch("The manager's answer")
         s.touch("Copy")
         val clips = RuntimeEnvironment.getApplication().getSystemService(Application.CLIPBOARD_SERVICE) as ClipboardManager
         assertEquals(answer, clips.primaryClip!!.getItemAt(0).text.toString())

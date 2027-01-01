@@ -109,11 +109,17 @@ What it does now:
   `composeApp/…/Marked.kt` draws them): headings, bold, italic, lists, quotes, code, tables and links to the web. A wide
   table or command moves sideways in its own place. Your own messages stay as you wrote them, and copying gives the answer with its marks.
   A task's page and its card show a chat's words the same way, but not a question that asks for a right: the command to allow may stand in it, so it is shown letter for letter.
-  *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
+  A long touch of a message opens what can be done with it (`ChatTalk.kt`): edit, copy, take back, send again; of an answer, copy. What is only possible for now, such
+  as *Take back*, also stands below the message. A screen reader opens the same like a button, and has each of them among its own actions.
+  *With my fingerprint*, the switch in the field, signs what you send, a change too, with the fingerprint key. It then counts like
   a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
   how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
-  Its header names the project: tapped, it lists them all, and the chosen one's manager is written to from then on. Above the field stands which project
-  a message goes to. Something half written, or an image, stays with the project it was meant for; the list says where there is something.
+  The projects are pills at the top, each with how much of it waits for you: the chosen one's manager is written to. The empty field names it too, and where the
+  keyboard leaves no room for the pills it stands above the field. Something half written, or an image, stays with the project it was meant for; a pen on its pill says so.
+  What of the project waits for you is a card below the conversation, and its button leads to the first of it.
+- **The settings** are short lines that say how it stands, each with a page of its own (`SettingsScreen.kt`): notifications, look, language; computers, hub, trusted
+  devices, fingerprint key; this phone's code and keys, and removing it. What has to be looked after says so in its line already: notifications that the phone does not
+  show, a key that waits to be approved, a key that is not in secure hardware. A phone that the hub does not take any more finds its removal at the top.
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
@@ -202,7 +208,7 @@ the key in its folder, so that it can still open what computers close for it; re
 Keystore (`PhoneCrypto.kt`)
 ([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
-**Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
+**Whether secure hardware keeps them** stands under *Settings → This phone's code and keys*, for the key it signs with and the one it reads with
 (`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
 
 ## The vault
