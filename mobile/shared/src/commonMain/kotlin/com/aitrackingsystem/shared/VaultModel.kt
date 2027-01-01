@@ -262,6 +262,7 @@ class VaultModel(
         val last = book.changes.maxByOrNull { it.at }
         val apart = asides.indices.flatMap { n -> leftIn(n) }
         val stuck = apart.count { !it.opens }
+        val again = stale && note.waits.isNotEmpty() || apart.size > stuck
         overdue()
         _view.update { v ->
             // Another phone made a newer page, or two lists were joined without this one: nobody is to keep a page that opens nothing.
@@ -272,7 +273,7 @@ class VaultModel(
                 asks = asks.map { asked(it, u) }, browser = browser, offered = v.offered?.takeIf { it.req == offered?.first }, settled = settled.toSet(),
                 stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = unfinished(), soft = keys.soft, open = u != null, items = entries, recent = if (u == null) emptyList() else usedIn(u).mapNotNull { id -> entries.find { it.item == id } }.take(SHOWN_USED), count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
-                waiting = note.waits.size + apart.size - stuck, again = stale && note.waits.isNotEmpty() || apart.size > stuck, stuck = stuck, unsent = if (stage == VaultView.Stage.Out) note.waits.size + apart.size else 0,
+                waiting = note.waits.size + apart.size - stuck, again = again, anew = if (again) toClose(outdated(), apart).count { !it.nothing } else 0, stuck = stuck, unsent = if (stage == VaultView.Stage.Out) note.waits.size + apart.size else 0,
                 let = let(), asked = note.asked?.let { VaultAsked(reader.code(it), askedUntil) }, split = if (stage == VaultView.Stage.Split) splitNow() else null, unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
                 held = if (stage == VaultView.Stage.None || stage == VaultView.Stage.Out) emptyList() else heldNow(entries),
@@ -842,6 +843,9 @@ class VaultModel(
      */
     private class Left(val i: VaultChangeItem, val all: Set<VaultChangeItem>, val named: List<String>, val from: VaultBook, val was: List<String> = emptyList(), val opens: Boolean = true) {
         val over: List<String> get() = (named + was).distinct().take(VaultLimits.OVER)
+
+        /** Deleted before anybody else ever had it. */
+        val nothing: Boolean get() = i.ver == null && named.isEmpty()
     }
 
     /** What the later ones took the place of goes with them. Two that both count stay two: the person has not chosen. */
@@ -912,11 +916,17 @@ class VaultModel(
         true
     } ?: false
 
-    private suspend fun anew(sweeps: List<VaultKey>? = null) {
-        val waiting = if (stale) note.waits.map { hashOf(it) }.toSet() else emptySet()
+    /** The changes of this phone that were closed for others than are in now, or come after such a one: they go together. */
+    private fun outdated(): Set<String?> = if (stale) note.waits.map { hashOf(it) }.toSet() else emptySet()
+
+    /** What "anew" looks at: the last form of each item that waits, and what is only in a list from before. */
+    private fun toClose(waiting: Set<String?>, apart: List<Left>): List<Left> =
         // Two lists from before may have the same.
-        val apart = asides.indices.map { n -> leftIn(n).filter { it.opens } }.flatten().distinctBy { it.i.ver?.let { v -> it.i.item to v } ?: it }
-        val left = lastOf(book.changes.filter { it.hash in waiting }.flatMap { it.body.items }, book) + apart
+        lastOf(book.changes.filter { it.hash in waiting }.flatMap { it.body.items }, book) + apart.filter { it.opens }.distinctBy { it.i.ver?.let { v -> it.i.item to v } ?: it }
+
+    private suspend fun anew(sweeps: List<VaultKey>? = null) {
+        val waiting = outdated()
+        val left = toClose(waiting, asides.indices.flatMap { leftIn(it) })
         if (left.isEmpty()) return
         val u = ensureOpen()
         // The vault without them; they never left this phone.
@@ -926,7 +936,7 @@ class VaultModel(
         val open = openerOf(left.flatMap { x -> x.i.ver?.let { body(it, x.from)!!.parts }.orEmpty() }.filter { !whole(it) || old(it) }, left.size, sweeps)
         val entries = left.mapNotNull { x ->
             val i = x.i
-            if (i.ver == null) return@mapNotNull if (x.named.isEmpty()) null else Entry(i.item, x.over, null, null)
+            if (i.ver == null) return@mapNotNull if (x.nothing) null else Entry(i.item, x.over, null, null)
             try {
                 val b = body(i.ver, x.from)!!
                 val fit = b.parts.map { p -> writer.fit(book.newest, i.item, p, if (whole(p) && !old(p)) null else open(i.item, p) ?: if (x.from === book) null else throw NoticeException(Say.VaultBroken)) }

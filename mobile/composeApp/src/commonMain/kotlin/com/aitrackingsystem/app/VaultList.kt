@@ -103,7 +103,7 @@ internal fun Vaulted.All() {
     if (!searching) {
         Asks()
         Marks()
-        if (v.hub != VaultHub.Same || v.waiting > 0) Small(hubWords(v), color = if (v.hub == VaultHub.Same || v.hub == VaultHub.Unreached) Look.current.colors.soft else Look.current.colors.warn)
+        if (v.hub != VaultHub.Same || v.waiting > 0 && !v.again) Small(hubWords(v), color = if (v.hub == VaultHub.Same || v.hub == VaultHub.Unreached) Look.current.colors.soft else Look.current.colors.warn)
         if (v.recent.isNotEmpty()) {
             Small(stringResource(Res.string.vault_recent), Modifier.semantics { heading() })
             Entries(v.recent)

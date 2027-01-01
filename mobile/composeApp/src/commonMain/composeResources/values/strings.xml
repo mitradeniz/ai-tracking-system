@@ -913,8 +913,10 @@
     <string name="vault_forget_yes">Yes, remove it</string>
     <string name="vault_behind">Something is missing in the vault's history, from: %1$s. What you see is right, but newer changes may be missing. It is asked for again.</string>
     <string name="vault_behind_hub">the hub</string>
-    <string name="vault_again">Who is in the vault has changed since you wrote these: %1$d. They have to be closed anew before they can go.</string>
+    <string name="vault_again">Who is in the vault has changed. What waits here has to be closed anew before it can go. Items: %1$d</string>
+    <string name="vault_again_none">Who is in the vault has changed. What waits here was deleted again before it went, so there is nothing to send.</string>
     <string name="vault_again_yes">Close anew and send</string>
+    <string name="vault_again_clear">Clear what waits</string>
     <string name="vault_unclosed">Not everybody in the vault can open these yet: %1$d</string>
     <string name="vault_unclosed_yes">Finish</string>
     <string name="vault_shut">This phone cannot open a secret in: %1$s. On a phone that can, press "Finish" in the vault. When there is none, that secret is lost.</string>
