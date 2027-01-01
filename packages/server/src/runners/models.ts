@@ -61,6 +61,40 @@ export function size(file: string): number | null {
   }
 }
 
+/**
+ * Whether the last turn in a conversation's record is over: the last thing in it is an answer that ended the turn, not
+ * a tool used, what a tool gave, or a message nobody answered yet. False when that cannot be told.
+ */
+export function turnEnded(file: string): boolean {
+  const total = size(file);
+  if (!total) return false;
+  const length = Math.min(total, 2 * 1024 * 1024);
+  const buffer = Buffer.alloc(length);
+  try {
+    const fd = openSync(file, "r");
+    try {
+      readSync(fd, buffer, 0, length, total - length);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const lines = buffer.toString("utf8").split("\n");
+  // A line that is being written: something goes on.
+  if (lines.pop() !== "") return false;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      const o = JSON.parse(lines[i]!) as { type?: string; isSidechain?: boolean; message?: { stop_reason?: unknown } };
+      if (o.isSidechain || (o.type !== "assistant" && o.type !== "user")) continue;
+      return o.type === "assistant" && o.message?.stop_reason === "end_turn";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** The model of the last answer in a conversation's record; a helper agent's answers do not count. */
 export function lastModel(file: string): ModelSeen | null {
   const total = size(file);
