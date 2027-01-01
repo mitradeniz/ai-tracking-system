@@ -3,7 +3,7 @@
 // gemini, cursor, dsh, agy, text) and FAKE_SCENARIO what the agent does (done, ask, fail, sleep, hang: leaves a command in the background and waits, wait: blocked until FAKE_WAIT is done,
 // followups: done with work left for later, askonce: asks first and finishes after a reply, limit / limitonce: the
 // plan's usage limit is used up, always or until told to go on). A manager or plan-integration prompt is answered with FAKE_MANAGER_ANSWER
-// or FAKE_PLAN_ANSWER. FAKE_UNTIL names a file: the agent is at work until it is there (a minute at most).
+// or FAKE_PLAN_ANSWER; with FAKE_MANAGER_TO only the look that reads this message of the person answers so, any other one does nothing. FAKE_UNTIL names a file: the agent is at work until it is there (a minute at most).
 import { appendFileSync, existsSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -71,9 +71,13 @@ const plan = {
 };
 // The manager and the plan integration get their answer from the environment.
 const role = stdin.includes("You are the manager of the project") ? "manager" : stdin.includes("You keep the plan of the project") ? "integrate" : null;
+// What the person wrote for this look, not what they wrote before: that is further down in the prompt.
+const written = /^MESSAGE FROM THE PERSON .*\n((?:>.*\n|\n)*)/m.exec(stdin)?.[1] ?? "";
+const to = process.env.FAKE_MANAGER_TO;
+const answers = to === undefined || written.split("\n").includes(`> ${to}`);
 const final =
   role === "manager"
-    ? "```json\n" + (process.env.FAKE_MANAGER_ANSWER ?? '{"actions":[]}') + "\n```"
+    ? "```json\n" + ((answers && process.env.FAKE_MANAGER_ANSWER) || '{"actions":[]}') + "\n```"
     : role === "integrate"
     ? "```json\n" + (process.env.FAKE_PLAN_ANSWER ?? '{"tasks":[]}') + "\n```"
     : scenario === "followups"
