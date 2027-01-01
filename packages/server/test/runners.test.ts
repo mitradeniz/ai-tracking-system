@@ -4158,6 +4158,91 @@ describe("Terminal runs (computer use)", () => {
     }
   });
 
+  describe("words about a limit that are not Claude Code telling of one now", () => {
+    /** What a conversation about limits shows when it is drawn again, as Claude Code 2.1 draws it: rows of a diff and of a command's output, and its own notices of an earlier limit. */
+    const GREY = "\x1b[38;2;168;168;168m";
+    const DIFF = [
+      `  ${GREY}⎿ \x1b[5G\xa0\x1b[mUpdated \x1b[14G\x1b[1mtest/limits.test.ts \x1b[0;38;2;78;186;101m+9\x1b[m`,
+      '      \x1b[38;2;120;225;120;48;2;2;40;0m 106 +\x1b[m    const notice = "Usage limit reached · limit resets 5:40pm (Europe/Istanbul)";',
+      '      \x1b[38;2;120;225;120;48;2;2;40;0m 120 +\x1b[m    expect(wait("Usage limit reached, resets on Jan 1", newYear + 1000).until).toBe(newYear + 60_000);',
+      '      \x1b[38;2;120;225;120;48;2;2;40;0m 123 +\x1b[m    expect(wait("Usage limit reached · limit resets 11:58pm (UTC)", Date.UTC(2027, 0, 1, 0, 1)));',
+      '      \x1b[38;2;120;225;120;48;2;2;40;0m2073 +\x1b[m    process.env.LIMIT_TEXT = "You\'ve hit your 5-hour limit · resets 5:40pm";',
+    ];
+    const OUTPUT = [`\x1b[38;2;78;186;101m⏺ \x1b[3G\x1b[0;1mBash\x1b[m(grep -rh "hit your" notes)`, `  ${GREY}⎿ \x1b[5G\xa0\x1b[mYou've hit your 5-hour limit · \x1b[37Gresets 4:10pm (Europe/Istanbul)`, "     ⚠ Usage limit reached · limit resets 4:20pm"];
+    const EARLIER = [`  ${GREY}⎿ \x1b[5G\xa0\x1b[38;2;255;107;128mYou've hit your 5-hour limit · \x1b[37Gresets 10:40pm (Europe/Istanbul)\x1b[m`, "", `${GREY}∷ \x1b[3G\x1b[3mUsage limit reached · \x1b[25Gset to continue automatically at 10:40pm\x1b[m`, "", `${GREY}✻ \x1b[3GCogitated for 24s · \x1b[23Gdone Thursday 8:16 PM\x1b[m`];
+    const draw = (...rows: string[]) => `\r\n${rows.join("\r\n")}\r\n`;
+    const limits = () => [...(running.runs as unknown as { limits: Map<string, { until: number }> }).limits.values()].map((l) => l.until);
+    /** The tracker has read all that the window drew, and acted on it. */
+    const hasRead = async () => {
+      const w = running.runs.terminals.of(key, "b")!;
+      await until(() => w.offset >= running.runs.terminals.screenSize(w));
+      await new Promise((r) => setTimeout(r, 300));
+    };
+    const waits = async () => (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; type: string }) => e.task === "T3" && e.type === "blocked").map((e: { reason?: string }) => e.reason);
+
+    it("a conversation that goes on, drawn again when its window opens, holds neither its task nor the CLI", { timeout: 30000 }, async () => {
+      const opened = catchTerminal();
+      await setRunner("b", { provider: "claude", access: "full", terminal: true, sessionId: "11111111-2222-4333-8444-555555555555" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      expect(opened[0]!.script).toContain("--resume");
+      const relay = await fakeRelay(opened[0]!.file);
+      // Drawn over a few seconds, before anything was sent: it may stop for a moment right after an old notice.
+      for (const part of [draw(...DIFF), draw(...OUTPUT), draw(...EARLIER.slice(0, 1)), draw(...EARLIER)]) {
+        await relay.show(part);
+        await hasRead();
+        expect([limits(), await waits()]).toEqual([[], []]);
+      }
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: "11111111-2222-4333-8444-555555555555", cwd: dir, prompt: "go" });
+      await waitFor("T3", "in_progress");
+      // All of it again while it works: the window was made wider, say.
+      await relay.show(draw(...DIFF, "", ...OUTPUT, "", ...EARLIER, "", "❯ go", "", "⏺ I look at the tests first."));
+      await hasRead();
+      expect([limits(), await waits(), await statusOf("T3")]).toEqual([[], [], "in_progress"]);
+      // Its own notice now is one, in the same conversation.
+      await relay.show(draw(`  ${GREY}⎿ \x1b[5G\xa0\x1b[38;2;255;107;128mYou've hit your weekly limit · \x1b[37Gresets ${clockText(hoursAhead(2))}\x1b[m`));
+      await waitFor("T3", "blocked", 6000);
+      expect(limits()).toHaveLength(1);
+    });
+
+    it("no limit stays behind once its window works on, also of several in a row, and after the app was started again", { timeout: 30000 }, async () => {
+      const opened = catchTerminal();
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+      const relay = await fakeRelay(opened[0]!.file);
+      const works = () => hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
+      const notice = (at: string) => draw(`  ⚠ Usage limit reached · limit resets ${at}`);
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+      await waitFor("T3", "in_progress");
+      const [first, second, third] = [clockText(hoursAhead(2)), clockText(hoursAhead(3)), clockText(hoursAhead(4))];
+      for (const at of [first, second]) {
+        await relay.show(notice(at));
+        await until(async () => (await waits()).length === (at === first ? 1 : 2));
+      }
+      expect(limits()).toHaveLength(1);
+      await works();
+      await waitFor("T3", "in_progress");
+      expect(limits()).toEqual([]);
+      // The notice of either, drawn again, is no new limit.
+      for (const at of [first, second]) {
+        await relay.show(notice(at));
+        await hasRead();
+        expect([limits(), await statusOf("T3")]).toEqual([[], "in_progress"]);
+      }
+      await relay.show(notice(third));
+      await waitFor("T3", "blocked", 6000);
+      // The app starts again, and does not read that notice any more: what it drew since is longer.
+      await running.close();
+      writeFileSync(`${relay.ctl}.screen`, readFileSync(`${relay.ctl}.screen`, "utf8") + draw(...Array.from({ length: 900 }, (_, i) => `  Row ${i} of a long answer about something else.`)));
+      running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerDelayMs: 80, managerProviders: PROVIDERS_HERE });
+      catchTerminal();
+      await until(() => running.runs.terminals.of(key, "b") !== undefined);
+      expect(limits()).toHaveLength(1);
+      await works();
+      await waitFor("T3", "in_progress");
+      expect(limits()).toEqual([]);
+    });
+  });
+
   it("lets a window take messages again once the limit it waited for is over, unless its task waits to go on by itself", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     const [first, second] = [clockText(hoursAhead(2)), clockText(hoursAhead(3))];

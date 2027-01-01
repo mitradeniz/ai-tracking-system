@@ -126,6 +126,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A window that goes on with a conversation about usage limits no longer stops its task.** Claude Code draws the earlier conversation again when such a window opens. A limit's words in a diff, a quote, a command's output or an old notice in it were taken for a limit of now: the task was blocked, and the other chats on Claude Code got no work. Now only Claude Code's own notice of now counts. When a window works again, no limit it told of stays behind, also after the app was started again.
 - Phone, Android: **leaving the vault no longer shows it to a screen recording for a moment.** Its page could be pictured in the instant between leaving it and the next page standing on the screen; now the protection stays until that page is there. The page before the fingerprint and those that fill in or keep a password had the same gap.
 - **A rule you add in the manager's window is yours, also when the manager had written the same words before.** Until now it stayed the manager's, and could disappear when there were more than 20 notes. It is now yours on all your computers. A note that was only this computer's stays there until you move it. The same words in a message from a phone without your fingerprint change nothing.
 - A task that a chat took itself in the moment in which automatic dispatch was about to send it is not sent a second time. Before, its question could be lost on a busy computer: the board said that it was sent.

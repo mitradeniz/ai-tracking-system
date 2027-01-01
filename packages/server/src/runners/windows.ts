@@ -1,6 +1,7 @@
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { holdsMessage, inputLine, Screen, type InputLine } from "./inputline.ts";
+import { limitNotice, MAY_TELL, type LimitNotice } from "./limitnotice.ts";
 import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
 
 /**
@@ -96,8 +97,10 @@ export interface LiveWindow extends WindowMeta {
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
   limitUntil?: number;
-  /** The reset of a limit it has gone on past: the old notice drawn again is not a new limit. */
-  limitPast?: number;
+  /** The resets of the limits it has gone on past, the last one at the end: an old notice drawn again is not a new limit. */
+  limitsPast?: number[];
+  /** It was opened to go on with a conversation, and no prompt is in yet: all it shows is from before. */
+  onlyBefore?: boolean;
   /** The tracker is ending its session: no message goes into it any more. */
   closing?: boolean;
   /** The tracker asked its session to end, also when it did not at once: it is not opened again by itself. */
@@ -181,6 +184,8 @@ interface Look {
   line: () => InputLine | null;
   /** Whether everything on the screen is known, so that line can be relied on. */
   whole: () => boolean;
+  /** What Claude Code says there now about its plan's limit. */
+  notice: () => LimitNotice;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -523,16 +528,12 @@ export class TerminalWindows {
    * What Claude Code says about its plan's limits in new output: the limit it hit (and whether it will
    * go on by itself when it resets), or how much of a limit is used.
    */
-  limitNews(text: string): { hit?: string; autoContinue?: boolean; used?: string } {
-    const lines = screenText(text).split("\n").filter(Boolean);
-    const out: { hit?: string; autoContinue?: boolean; used?: string } = {};
-    for (const line of lines) {
-      if (/you'?ve hit your [^·]*limit|usage limit reached/i.test(line) && (!out.hit || /resets/i.test(line))) out.hit = line.replace(/^[⎿⚠⏺\s]+/, "");
-      if (/continu(?:e|ing) automatically/i.test(line)) out.autoContinue = true;
-      const used = /you'?ve used (\d+)% of your ([^·]+?) limit\s*·\s*resets ([^·(…]+)/i.exec(line);
-      if (used) out.used = `${used[1]}% of the ${used[2]!.trim()} limit, resets ${used[3]!.trim()}`;
-    }
-    return out;
+  async limitNews(w: LiveWindow, fresh: string): Promise<LimitNotice & { used?: string }> {
+    const text = screenText(fresh);
+    const used = [...text.matchAll(/^(?:⚠ ?)?you'?ve used (\d+)% of your ([^·\n]+?) limit\s*·\s*resets ([^·(…\n]+)/gim)].at(-1);
+    // A conversation that goes on here is drawn before its first prompt is in: there is no limit of now in that.
+    const told = !w.onlyBefore && MAY_TELL.test(text) ? (await this.lookAt(w)).notice() : {};
+    return { ...told, ...(used && { used: `${used[1]}% of the ${used[2]!.trim()} limit, resets ${used[3]!.trim()}` }) };
   }
 
   private readonly lastRead = new WeakMap<LiveWindow, { tail: string; q: WindowQuestion | null }>();
@@ -781,6 +782,10 @@ export class TerminalWindows {
         return inputLine(screen);
       },
       whole: () => screen.whole,
+      notice: () => {
+        read();
+        return limitNotice(screen);
+      },
     };
     this.looks.set(w.run, look);
     return look;
