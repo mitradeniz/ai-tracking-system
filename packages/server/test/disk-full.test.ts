@@ -71,8 +71,20 @@ while True:
 os.waitpid(pid, 0)
 `;
 
-/** Answers each line it is given, and ends in order at "bye". It draws its screen anew when its window changes. */
-const ANSWERS = `trap 'echo drawn anew' WINCH\necho $$ > "$(dirname "$0")/cli.pid"\necho ready\nwhile true; do read -r line || continue; [ "$line" = bye ] && exit 3; echo "got:$line"; done`;
+/**
+ * Answers each line it is given, and ends in order at "bye". It draws its screen anew when its window changes: in
+ * Python, as some versions of bash do so only once they have read a line.
+ */
+const ANSWERS = `exec ${python} -u -c '
+import os, signal, sys
+signal.signal(signal.SIGWINCH, lambda *_: os.write(1, b"drawn anew\\n"))
+open(sys.argv[1], "w").write(str(os.getpid()) + "\\n")
+os.write(1, b"ready\\n")
+for line in iter(sys.stdin.readline, ""):
+    if line.strip() == "bye":
+        sys.exit(3)
+    os.write(1, ("got:" + line).encode())
+' "$(dirname "$0")/cli.pid"`;
 /** Stands in for a Claude Code that does not end when its window is hung up. */
 const STAYS = `trap '' HUP TERM\necho $$ > "$(dirname "$0")/cli.pid"\necho ready\nwhile true; do sleep 0.1; done`;
 
