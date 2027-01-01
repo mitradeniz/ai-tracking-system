@@ -177,6 +177,14 @@ const looksSoFar = (): string[] =>
     ...r.actions.map((a) => `  ${a.type} ${a.task ?? "-"} ${a.ok ? "done" : "refused"}: ${a.detail}`),
   ]);
 
+/**
+ * When a limit resets, for a test that goes by the real clock. Not a fixed time of the day: for ten minutes after it the
+ * app rightly takes the notice for that of a limit that is over, and the test would fall at that time every day.
+ */
+const hoursAhead = (hours: number) => Date.now() + hours * 3_600_000;
+/** That time as Claude Code writes it, "3:30am": in this time zone, or the computer's own. */
+const clockText = (at: number, timeZone?: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone }).replace(/\s/g, "").toLowerCase();
+
 async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -4004,17 +4012,20 @@ describe("Terminal runs (computer use)", () => {
 
   it("catches the plan's limit Claude Code hits in a window: the CLI waits, the task waits, Claude Code goes on by itself", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
+    const reset = hoursAhead(2);
+    // The same moment, as its notices write it with a time zone and without one.
+    const [there, here] = [clockText(reset, "Europe/Istanbul"), clockText(reset)];
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     const relay = await fakeRelay(opened[0]!.file);
     await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
     await waitFor("T3", "in_progress");
     // How much is used, as Claude Code shows it under its prompt.
-    await relay.show("\r\n  You've used 94% of your 5-hour limit · resets 3:30am (Europe/Istanbul) · /upgrade to keep using Claude Code\r\n");
-    await until(() => running.runs.health(key)[0]?.window?.usage === "94% of the 5-hour limit, resets 3:30am");
+    await relay.show(`\r\n  You've used 94% of your 5-hour limit · resets ${there} (Europe/Istanbul) · /upgrade to keep using Claude Code\r\n`);
+    await until(() => running.runs.health(key)[0]?.window?.usage === `94% of the 5-hour limit, resets ${there}`);
     // The limit: no hook says so, only the window.
     await relay.show(
-      "\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n\r\n⏺ Usage limit reached · set to continue automatically at\r\n  3:30am\r\n\x1b[2m────────\x1b[22m\r\n❯ \r\n\x1b[2m────────\x1b[22m\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n",
+      `\r\n  ⎿  You've hit your 5-hour limit · resets ${there} (Europe/Istanbul)\r\n\r\n⏺ Usage limit reached · set to continue automatically at\r\n  ${here}\r\n\x1b[2m────────\x1b[22m\r\n❯ \r\n\x1b[2m────────\x1b[22m\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n  Continuing automatically at ${here} · Esc to cancel · /usage-credits to continue now\r\n`,
     );
     await waitFor("T3", "blocked", 6000);
     let state = (await call("GET", `/api/projects/${key}/runners`)).json;
@@ -4025,7 +4036,7 @@ describe("Terminal runs (computer use)", () => {
     expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
     expect(running.runs.health(key)[0]?.window?.limited).toBe(true);
     // The notice drawn again is taken once.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n`);
     await new Promise((r) => setTimeout(r, 2500));
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; type: string }) => e.task === "T3" && e.type === "blocked");
     expect(events).toHaveLength(1);
@@ -4040,7 +4051,7 @@ describe("Terminal runs (computer use)", () => {
     state = (await call("GET", `/api/projects/${key}/runners`)).json;
     expect(state.limits).toEqual([]);
     // The old notice drawn again is not a new limit.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n  Continuing automatically at ${here} · Esc to cancel\r\n`);
     await new Promise((r) => setTimeout(r, 2000));
     expect((await call("GET", `/api/projects/${key}/runners`)).json.limits).toEqual([]);
     // Its turn ends with the task finished: the window waits for nothing, so the next message goes in.
@@ -4149,12 +4160,13 @@ describe("Terminal runs (computer use)", () => {
 
   it("lets a window take messages again once the limit it waited for is over, unless its task waits to go on by itself", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
+    const [first, second] = [clockText(hoursAhead(2)), clockText(hoursAhead(3))];
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     const relay = await fakeRelay(opened[0]!.file);
     await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
     await waitFor("T3", "in_progress");
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${first}\r\n  Continuing automatically at ${first} · Esc to cancel · /usage-credits to continue now\r\n`);
     await waitFor("T3", "blocked", 6000);
     expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
     // The person says the limit is over: the task it stopped goes on by itself, so its window still waits.
@@ -4166,7 +4178,7 @@ describe("Terminal runs (computer use)", () => {
     await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
     await until(() => running.runs.terminalBlocker(key, "b") === null, 4000);
     // Its task finished while the limit held: once the limit is over, its window takes messages again.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 4:30am\r\n  Continuing automatically at 4:30am · Esc to cancel\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${second}\r\n  Continuing automatically at ${second} · Esc to cancel\r\n`);
     await until(() => running.runs.terminalBlocker(key, "b")?.includes("goes on by itself") === true, 6000);
     await running.runs.retryLimit(key, "b");
     expect(running.runs.terminalBlocker(key, "b")).toBeNull();
@@ -4180,7 +4192,7 @@ describe("Terminal runs (computer use)", () => {
     await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
     await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
     await waitFor("T3", "in_progress");
-    await relay.show("\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n");
+    await relay.show(`\r\n  ⎿  You've hit your 5-hour limit · resets ${clockText(hoursAhead(2), "Europe/Istanbul")} (Europe/Istanbul)\r\n`);
     await waitFor("T3", "blocked", 6000);
     // The person left two texts there: neither may get lost.
     relay.type("one\x13two");
