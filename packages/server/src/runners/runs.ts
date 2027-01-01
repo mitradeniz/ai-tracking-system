@@ -23,7 +23,7 @@ import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, rela
 import { reorder, tidy, tidyMac, type Place, type TidyMac } from "./tidy.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
-import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
+import { conversationFile, lastModel, ModelsSeen, size, turnEnded } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage, splitArgs } from "./providers.ts";
 import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
@@ -80,7 +80,7 @@ export interface RunHealth {
   pid?: number;
   /** Its log (background) or what its window shows (Terminal, with the relay). */
   log?: string;
-  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean; watching?: string; stuck?: boolean };
+  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean; watching?: string; stuck?: boolean; unkept?: boolean };
 }
 
 interface Run extends RunSummary {
@@ -168,6 +168,8 @@ export interface CliLimit {
   known: boolean;
   basis: UsageLimit["basis"];
   message: string;
+  /** The window that told of it, by the run that opened it: once that works on, the limit is over, also when the app was started again since. */
+  window?: string;
 }
 
 const WINDOW_MS = 5 * 3_600_000;
@@ -338,6 +340,8 @@ const WINDOW_GAP_MS = 4_000;
 /** How often ended windows that still stand are looked for, and how long after the last window ended. */
 const LEFT_EVERY_MS = 3_000;
 const LEFT_WAIT_MS = 5 * 60_000;
+/** A window that drew something this lately may be at work, when nothing else tells. */
+const STILL_DRAWS_MS = 5_000;
 /** How long "no Python 3 on this Mac" holds before it is asked again. */
 const PYTHON_AGAIN_MS = 60_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -413,6 +417,8 @@ export interface RunnerState {
     next?: string;
     /** Terminal takes nothing of what the chat shows: the window looks frozen, and the chat works on. */
     stuck?: true;
+    /** What the window shows cannot be written down (the disk is full): the chat works on, and its question or limit is not seen. */
+    unkept?: true;
   }>;
   /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
   left?: Array<{ agent: string; task: string; used?: true }>;
@@ -704,6 +710,7 @@ export class RunManager extends EventEmitter {
     super();
     this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
     this.terminals.onGone = (w) => this.endRecord(w);
+    this.terminals.mayEnd = (w) => this.nothingLeftIn(w);
     this.models = new ModelsSeen(path.join(dataDir, "models.json"));
     this.chatsUser = new ChatsUser(dataDir);
     this.managerUser = new ManagerUser(dataDir);
@@ -915,6 +922,7 @@ export class RunManager extends EventEmitter {
           ...(w.relay !== undefined && { relay: w.relay }),
           ...(w.question && { question: w.question.text }),
           ...(w.stuck && { stuck: true as const }),
+          ...(w.unkept && { unkept: true as const }),
           // What it watches, and until when (HH:MM).
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})`, watch: { what: w.watchWhat ?? "what it started", until: new Date(w.watchUntil).toISOString() } }),
         })),
@@ -1508,7 +1516,7 @@ export class RunManager extends EventEmitter {
         provider: "claude",
         where: "terminal",
         minutes: minutes(Date.parse(r?.startedAt ?? w.openedAt)),
-        ...(w.relay === true && { quiet: minutes(w.changedAt) }),
+        ...(w.relay === true && !w.unkept && { quiet: minutes(w.changedAt) }),
         last: lastLines(r),
         window: {
           busy: w.busy,
@@ -1517,6 +1525,7 @@ export class RunManager extends EventEmitter {
           ...(w.usage && { usage: w.usage }),
           ...(w.autoContinue && { limited: true }),
           ...(w.stuck && { stuck: true }),
+          ...(w.unkept && { unkept: true }),
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} until ${new Date(w.watchUntil).toTimeString().slice(0, 5)}` }),
         },
         ...(pid && { pid }),
@@ -2269,6 +2278,7 @@ export class RunManager extends EventEmitter {
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }), ...(input.home && { home: input.home }) });
       opened.typed = { text: asMessage(input.prompt), at: Date.now(), run: run.id };
+      if (invocation.args.includes("--resume")) opened.onlyBefore = true;
       this.nameWindow(opened);
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
@@ -2423,6 +2433,7 @@ export class RunManager extends EventEmitter {
    * they are told. Told when it changes, and not with each step of a turn.
    */
   private setBusy(w: LiveWindow, busy: boolean): void {
+    if (busy) w.turnOver = undefined;
     if (w.busy === busy) return;
     w.busy = busy;
     this.emit("runners", { key: w.key });
@@ -2542,6 +2553,13 @@ export class RunManager extends EventEmitter {
         this.note(w, stuck ? `⚠ ${w.app ?? "Terminal"} takes nothing of what this chat shows, so its window looks frozen. The chat works on.` : "✓ The window draws again.");
         this.emit("runners", { key: w.key });
       }
+      const unkept = this.terminals.unkept(w);
+      if (unkept !== Boolean(w.unkept)) {
+        w.unkept = unkept;
+        if (!unkept) this.terminals.startOver(w);
+        this.note(w, unkept ? "⚠ The disk is full or cannot be written, so what this window shows is not kept. The chat works on; free some space." : "✓ What the window shows is kept again.");
+        this.emit("runners", { key: w.key });
+      }
       const knew = w.relay;
       this.terminals.checkRelay(w);
       if (w.relay === false) {
@@ -2551,11 +2569,11 @@ export class RunManager extends EventEmitter {
       if (w.relay !== true) continue;
       if (knew !== true) this.noPython = null;
       if (knew === false) this.note(w, "✓ Its relay started after all: the tracker reads and types in this window again.");
-      const fresh = this.terminals.read(w);
+      const fresh = unkept ? null : this.terminals.read(w);
       if (this.terminals.settled(w)) this.setBusy(w, false);
       // The plan's limit, as Claude Code says it in the window (no hook tells it).
       if (fresh) {
-        const news = this.terminals.limitNews(fresh);
+        const news = await this.terminals.limitNews(w, fresh);
         if (news.used) w.usage = news.used;
         if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
         // "Continuing automatically" says something only while the window waits for its limit.
@@ -2577,6 +2595,7 @@ export class RunManager extends EventEmitter {
       // that reset): the board follows.
       if (!w.question && this.terminals.working(w, fresh)) {
         this.setBusy(w, true);
+        w.onlyBefore = undefined;
         w.autoContinue = undefined;
         // Working again after the limit it hit (the reset came, or the person went on with extra
         // usage): the CLI no longer waits, and other chats on it get work again.
@@ -2586,7 +2605,7 @@ export class RunManager extends EventEmitter {
         if (w.watchUntil !== undefined) await this.backFromWatch(w);
       }
       // Its spinner seemed to turn, but no turn went on: no hook came, and the spinner stopped.
-      if (w.wentOn && !w.question && Date.now() - w.wentOn.at > WENT_ON_MS && Date.now() - (w.spunAt ?? 0) > WENT_ON_MS) await this.didNotGoOn(w);
+      if (w.wentOn && !unkept && !w.question && Date.now() - w.wentOn.at > WENT_ON_MS && Date.now() - (w.spunAt ?? 0) > WENT_ON_MS) await this.didNotGoOn(w);
       // It watched until the time it gave and did not go on: the task waits, so the manager or the person looks.
       if (w.watchUntil && !w.busy && Date.now() > w.watchUntil + WATCH_GRACE_MS) {
         const what = w.watchWhat ?? "what it started";
@@ -2600,6 +2619,8 @@ export class RunManager extends EventEmitter {
           // The project is no longer open.
         }
       }
+      // What it asks now is not known: what was last seen there may be answered long ago.
+      if (unkept) continue;
       const q = this.terminals.question(w);
       if (!q) {
         if (Date.now() - w.changedAt >= 1200 && w.question) await this.questionGone(w);
@@ -2797,21 +2818,23 @@ export class RunManager extends EventEmitter {
     const id = limitKeyOf(runner);
     const name = PROVIDER_INFO.claude.name;
     // The reset it names, without the minute that is waited on top.
-    const last = w.limitUntil ?? w.limitPast ?? this.limits.get(id)?.until ?? this.resets.get(id);
+    const last = w.limitUntil ?? w.limitsPast?.at(-1) ?? this.limits.get(id)?.until ?? this.resets.get(id);
     const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id), ...(last !== undefined && { past: last - 60_000 }) });
     if (!hit) return;
     // The notice of a limit it has gone on past, or whose reset has come, drawn again as the screen changes: nothing new.
-    if (hit.over || w.limitPast === hit.until) return;
+    if (hit.over || w.limitsPast?.includes(hit.until)) return;
     this.setBusy(w, false);
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
     // Claude Code draws the notice again as its screen changes: it is taken once.
     if (w.limitUntil === hit.until) return;
+    // Another one than it waits for: what it said before is old now.
+    this.limitOver(w);
     w.limitUntil = hit.until;
     const known = this.limits.get(id);
     if (!known || known.until !== hit.until) {
       this.lastLimit.set(id, { basis: hit.basis, at: Date.now() });
-      this.setLimit({ id, cli: name, until: hit.until, known: hit.known, basis: hit.basis, message: hit.message });
+      this.setLimit({ id, cli: name, until: hit.until, known: hit.known, basis: hit.basis, message: hit.message, window: w.run });
     }
     this.note(w, `⏳ ${name}: usage limit reached in its window; ${autoContinue ? "Claude Code goes on by itself" : "the task goes on"} at ${new Date(hit.until).toISOString()}`);
     try {
@@ -2830,10 +2853,20 @@ export class RunManager extends EventEmitter {
    */
   private pastLimit(w: LiveWindow): void {
     w.autoContinue = undefined;
-    if (w.limitUntil === undefined) return;
-    w.limitPast = w.limitUntil;
+    const id = limitKeyOf(this.store.chat(w.key, w.agent));
+    const known = this.limits.get(id);
+    // The app was started again since it told of its limit.
+    if (w.limitUntil === undefined && known?.window === w.run) w.limitUntil = known.until;
+    const until = w.limitUntil;
+    if (until === undefined) return;
+    this.limitOver(w);
+    this.liftLimit(id, until);
+  }
+
+  /** The limit it waited for is none any more: its notice drawn again says nothing new. */
+  private limitOver(w: LiveWindow): void {
+    if (w.limitUntil !== undefined) w.limitsPast = [...(w.limitsPast ?? []), w.limitUntil].slice(-20);
     w.limitUntil = undefined;
-    this.liftLimit(limitKeyOf(this.store.chat(w.key, w.agent)), w.limitPast);
   }
 
   /**
@@ -2851,8 +2884,7 @@ export class RunManager extends EventEmitter {
         // The project is no longer open: the window does not wait for anything of it.
       }
       w.autoContinue = undefined;
-      if (w.limitUntil !== undefined) w.limitPast = w.limitUntil;
-      w.limitUntil = undefined;
+      this.limitOver(w);
     }
   }
 
@@ -4217,6 +4249,19 @@ export class RunManager extends EventEmitter {
     }
   }
 
+  /**
+   * Whether a window has nothing to do any more: its task is finished and its turn is over, as Claude Code said itself
+   * or as its conversation ends. A screen that is still is not enough for that: its record may have stopped.
+   */
+  private nothingLeftIn(w: LiveWindow): boolean {
+    if (w.busy || w.question || (w.watchUntil ?? 0) > Date.now() || !this.finished(w.key, w.task)) return false;
+    if (w.turnOver) return true;
+    // Found again after a restart. What is being drawn, or cannot be written down, may be a turn.
+    if (this.terminals.unkept(w) || Date.now() - w.changedAt < STILL_DRAWS_MS) return false;
+    const file = w.sessionId ? conversationFile(w.sessionId, w.workdir) : null;
+    return file !== null && turnEnded(file);
+  }
+
   /** Whether a Terminal window this chat was opened in still runs its session. */
   openWindow(key: string, agent: string): boolean {
     return Boolean(this.terminals.of(key, agent));
@@ -4229,6 +4274,8 @@ export class RunManager extends EventEmitter {
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
       this.setBusy(w, signal.event !== "stop");
+      w.turnOver = signal.event === "stop";
+      w.onlyBefore = undefined;
       // A turn goes on there indeed (or just ended): the hooks tell from now on.
       w.wentOn = undefined;
       // Its turn ended: the spinner that turned in it is over. (Read a moment later, it would mark the

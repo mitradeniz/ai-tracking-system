@@ -1,13 +1,15 @@
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { holdsMessage, inputLine, Screen, type InputLine } from "./inputline.ts";
-import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
+import { limitNotice, MAY_TELL, type LimitNotice } from "./limitnotice.ts";
+import { asMessage, isRelay, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, sessionOf, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
 
 /**
  * The Terminal windows chats run in, as the tracker keeps track of them. Each window has files under
  * ~/.aitrack/runs/terminal named after the run that opened it: `.json` (what it is), `.pid` (its
  * process while it runs), and with the relay `.screen` (what it shows), `.in` (keys typed into it),
- * `.relay` (the relay runs), `.window` (its own window in Terminal), `.stuck` (Terminal takes nothing of its output), `.left` (it has ended and
+ * `.relay` (the relay runs), `.window` (its own window in Terminal), `.stuck` (Terminal takes nothing of its output), `.full` (what it
+ * shows cannot be kept: the disk is full; `.spare` before that), `.left` (it has ended and
  * still stands) and `.exit`. Kept on disk, so a window is known again after the app restarts.
  */
 
@@ -45,6 +47,10 @@ export interface LeftWindow {
 export interface LiveWindow extends WindowMeta {
   /** Terminal takes nothing of what its chat shows: the window looks frozen, and the chat works on. */
   stuck?: boolean;
+  /** What it shows cannot be written down (the disk is full): the chat works on, and the tracker does not see what it does. */
+  unkept?: boolean;
+  /** Claude Code said that its turn ended, and no other has begun since. Not known of a window found again after a restart. */
+  turnOver?: boolean;
   /** Terminal did not start its launcher, and it was opened once more. */
   reopened?: boolean;
   /** The run that shows what it does now (the last message written into it). */
@@ -96,8 +102,10 @@ export interface LiveWindow extends WindowMeta {
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
   limitUntil?: number;
-  /** The reset of a limit it has gone on past: the old notice drawn again is not a new limit. */
-  limitPast?: number;
+  /** The resets of the limits it has gone on past, the last one at the end: an old notice drawn again is not a new limit. */
+  limitsPast?: number[];
+  /** It was opened to go on with a conversation, and no prompt is in yet: all it shows is from before. */
+  onlyBefore?: boolean;
   /** The tracker is ending its session: no message goes into it any more. */
   closing?: boolean;
   /** The tracker asked its session to end, also when it did not at once: it is not opened again by itself. */
@@ -126,6 +134,8 @@ export interface LiveWindow extends WindowMeta {
 }
 
 const TAIL = 30_000;
+/** How long a session that was ended for certain may take to be gone, and its relay after it. */
+const KILLED_MS = 6_000;
 /** How long the screen must stay still before a menu on it counts as a question. */
 export const QUIET_MS = 1_200;
 /** How long a menu has to show its cursor, and then to move it to the option picked, before that is confirmed. */
@@ -181,6 +191,8 @@ interface Look {
   line: () => InputLine | null;
   /** Whether everything on the screen is known, so that line can be relied on. */
   whole: () => boolean;
+  /** What Claude Code says there now about its plan's limit. */
+  notice: () => LimitNotice;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -212,6 +224,12 @@ export class TerminalWindows {
 
   /** Told of every window that is forgotten, whoever ended it: the record of its run ends with it. */
   onGone: (w: LiveWindow) => void = () => undefined;
+
+  /**
+   * Whether the session in a window may be ended for certain when it does not end as asked: only when its work is
+   * finished and its turn is over. Asked at that very moment.
+   */
+  mayEnd: (w: LiveWindow) => boolean = () => false;
 
   constructor(readonly dir: string) {}
 
@@ -293,7 +311,7 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck|title)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck|full|spare|title)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
@@ -430,6 +448,20 @@ export class TerminalWindows {
     return existsSync(this.file(w.run, "stuck"));
   }
 
+  /** Whether what it shows cannot be written down now (its relay tells): its record says nothing of what it does. */
+  unkept(w: LiveWindow): boolean {
+    return existsSync(this.file(w.run, "full"));
+  }
+
+  /** Its record started over after that: nothing read before counts for what it shows now. */
+  startOver(w: LiveWindow): void {
+    w.tail = "";
+    w.offset = 0;
+    w.changedAt = Date.now();
+    w.keysAt = undefined;
+    this.looks.delete(w.run);
+  }
+
   /** Windows whose session has ended and that still stand on the screen; what a helper that is gone told is taken away. */
   left(): LeftWindow[] {
     let names: string[];
@@ -471,7 +503,7 @@ export class TerminalWindows {
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "title", "command", "prompt"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "full", "spare", "title", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {
@@ -523,16 +555,12 @@ export class TerminalWindows {
    * What Claude Code says about its plan's limits in new output: the limit it hit (and whether it will
    * go on by itself when it resets), or how much of a limit is used.
    */
-  limitNews(text: string): { hit?: string; autoContinue?: boolean; used?: string } {
-    const lines = screenText(text).split("\n").filter(Boolean);
-    const out: { hit?: string; autoContinue?: boolean; used?: string } = {};
-    for (const line of lines) {
-      if (/you'?ve hit your [^·]*limit|usage limit reached/i.test(line) && (!out.hit || /resets/i.test(line))) out.hit = line.replace(/^[⎿⚠⏺\s]+/, "");
-      if (/continu(?:e|ing) automatically/i.test(line)) out.autoContinue = true;
-      const used = /you'?ve used (\d+)% of your ([^·]+?) limit\s*·\s*resets ([^·(…]+)/i.exec(line);
-      if (used) out.used = `${used[1]}% of the ${used[2]!.trim()} limit, resets ${used[3]!.trim()}`;
-    }
-    return out;
+  async limitNews(w: LiveWindow, fresh: string): Promise<LimitNotice & { used?: string }> {
+    const text = screenText(fresh);
+    const used = [...text.matchAll(/^(?:⚠ ?)?you'?ve used (\d+)% of your ([^·\n]+?) limit\s*·\s*resets ([^·(…\n]+)/gim)].at(-1);
+    // A conversation that goes on here is drawn before its first prompt is in: there is no limit of now in that.
+    const told = !w.onlyBefore && MAY_TELL.test(text) ? (await this.lookAt(w)).notice() : {};
+    return { ...told, ...(used && { used: `${used[1]}% of the ${used[2]!.trim()} limit, resets ${used[3]!.trim()}` }) };
   }
 
   private readonly lastRead = new WeakMap<LiveWindow, { tail: string; q: WindowQuestion | null }>();
@@ -553,6 +581,7 @@ export class TerminalWindows {
 
   /** The question its screen shows right now, still or not, with what it drew since the last look. */
   shown(w: LiveWindow): WindowQuestion | null {
+    if (this.unkept(w)) return null;
     const unread = this.unread(w);
     const tail = unread ? (unread.from === 0 && w.offset > 0 ? "" : w.tail) + unread.text : w.tail;
     return this.asks(w, tail.slice(-TAIL));
@@ -617,7 +646,7 @@ export class TerminalWindows {
    * its spinner would have moved (a turn interrupted with Esc sends no stop hook).
    */
   settled(w: LiveWindow): boolean {
-    return w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000;
+    return w.busy && w.relay === true && !w.unkept && Date.now() - w.changedAt >= 60_000;
   }
 
   /** Whether Claude Code may be told yes to this question for the chat: it is about a folder the tracker gave it. */
@@ -698,6 +727,7 @@ export class TerminalWindows {
 
   /** The input line, once it is in sight and nobody types in it. Fails when a message cannot go there. */
   private async freeLine(w: LiveWindow): Promise<{ look: Look; line: InputLine }> {
+    if (this.unkept(w)) throw new Error("the disk is full, so the tracker does not see its input line: free some space, or write to it in the window");
     const look = await this.lookAt(w);
     let seen = await this.lineWhen(look, (l) => l !== null, IN_SIGHT_MS);
     // The file with its output starts over when it grows too big: the line may not be in it, or half.
@@ -781,6 +811,10 @@ export class TerminalWindows {
         return inputLine(screen);
       },
       whole: () => screen.whole,
+      notice: () => {
+        read();
+        return limitNotice(screen);
+      },
     };
     this.looks.set(w.run, look);
     return look;
@@ -881,7 +915,8 @@ export class TerminalWindows {
   /**
    * Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it.
    * One that is still opening has no process yet: its launcher is taken away, so Terminal starts nothing
-   * any more, and where it had begun already the session ends as soon as it is there.
+   * any more, and where it had begun already the session ends as soon as it is there. One that does not end is
+   * ended for certain, when it has nothing to do any more ("mayEnd").
    */
   async close(w: LiveWindow, waitMs = 8000): Promise<boolean> {
     w.closing = true;
@@ -923,9 +958,43 @@ export class TerminalWindows {
       await sleep(200);
       tell();
     }
+    if (told && open() && this.mayEnd(w)) await this.endForCertain(w);
     const gone = !open() || (unopened && !told);
     if (gone) this.drop(w);
     else w.closing = undefined;
     return gone;
+  }
+
+  /**
+   * Ends the session of this one window with a signal no program can ignore. Its relay then ends by itself and closes
+   * the window; one that does not is ended too. Nothing else is touched: both are known by this window's own process.
+   */
+  private async endForCertain(w: LiveWindow): Promise<void> {
+    const open = () => this.live.get(w.run) === w && this.alive(w);
+    let relay: number;
+    try {
+      relay = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
+    } catch {
+      return;
+    }
+    const session = await sessionOf(relay, this.ctl(w.run));
+    // It may have been given something to do while that was looked up.
+    if (!open() || !this.mayEnd(w)) return;
+    if (session !== null) {
+      try {
+        process.kill(session, "SIGKILL");
+      } catch (e) {
+        // Another user's: without its session ended, the relay stays too.
+        if ((e as NodeJS.ErrnoException).code !== "ESRCH") return;
+      }
+      if (await holds(() => !open(), KILLED_MS)) return;
+    }
+    if (!(await isRelay(relay, this.ctl(w.run))) || (await sessionOf(relay, this.ctl(w.run))) !== null) return;
+    try {
+      process.kill(relay, "SIGKILL");
+    } catch {
+      // Gone already.
+    }
+    await holds(() => !open(), KILLED_MS);
   }
 }

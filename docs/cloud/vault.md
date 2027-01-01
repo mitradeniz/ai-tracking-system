@@ -600,7 +600,16 @@ ATS-96, on Android 16 and newer: `VaultTyped.kt` and `VaultModel.keep` in `mobil
 - No question for a one-time code, a card, a page without `https` and a form in a foreign frame, nor after a sign-in that was filled in and sent unchanged.
 - Left with *Close* and with the Home button: nothing kept, and the password not in the app's memory any more (a dump of its Java heap). None of the made-up passwords in the app's files, the system's, the log, the notifications or what `dumpsys` says of activities and autofill.
 
-**Not tried**: a real phone, Chrome itself, a real site, a password typed into another app (tests only), and the Mac's browser with the new rule and this app (tests only; with a trial phone it was tried in [ATS-96-F1](#filling-in-the-macs-browser)).
+**Tried on a real phone** on 1 January 2027 (ATS-96-F4), a Samsung S26 with Android 17, the installed app and Chrome 159 itself, with made-up passwords only, which were deleted afterwards:
+
+| tried | what came of it |
+|-------|-----------------|
+| An item for an address with `www.`, on the address to sign in of the same site | found and filled in |
+| A password typed by hand in Chrome | the question whether to keep it came |
+| A new password for an account that the vault has | the item was changed, and the password before it stayed in it |
+| A password typed into another app | kept, and filled in there again |
+
+**Not tried**: a form for a new account on a real phone (on the emulator only), nor there the other cases of the list above; a real site; and the Mac's browser with the new rule and this app (tests only; with a trial phone it was tried in [ATS-96-F1](#filling-in-the-macs-browser)).
 
 ### What Google's password manager does besides
 
@@ -647,7 +656,7 @@ Kasa 6 (ATS-83), on Android and iPhone: `VaultCsv.kt`, `VaultModel.takeIn`, `Vau
 | The filling page started by somebody else; left halfway | closes at once; the vault is locked |
 | A CSV with a broken line | four taken in, one counted as left out; nothing of it in the app's folders or the system's log |
 
-Chromium 162 is not signed as Chrome is, so the trial build had its certificate in the list of browsers; the app itself does not. **Not tried**: a real phone, Chrome from the Play Store in a version from 145 on, and the other browsers of the list. The iPhone's part was tried in a simulator: the file was chosen in *Files*, four items were taken in and one line left out, no copy was in the app's folders, and the account of one was copied. The page *Fill in passwords* says there what is missing.
+Chromium 162 is not signed as Chrome is, so the trial build had its certificate in the list of browsers; the app itself does not. Since then a sign-in in Chrome 159 itself and one in another app were filled in [on a real phone](#keeping-what-was-typed). **Not tried**: the other rows of this table and taking in a file on a real phone, and the other browsers of the list. The iPhone's part was tried in a simulator: the file was chosen in *Files*, four items were taken in and one line left out, no copy was in the app's folders, and the account of one was copied. The page *Fill in passwords* says there what is missing.
 
 ### Filling in the Mac's browser
 
@@ -907,7 +916,7 @@ Now the same keys and the same page are sent again. Others: an old password that
 **What stays as a limit**: when Android ends or freezes the app within the 30 seconds, a copied secret stays in the clipboard until the app is in front again, or until Android 13 and newer empty it after about an hour. And a secret that another phone sent at the very moment a page or a phone was
 replaced may be closed for that phone only; the vault names such items, and the phone that can open them closes them for the rest.
 
-**Not tried**: any real phone, so no key in real hardware, no real finger or face, and no time for Argon2id; Touch ID; what a new face does on an iPhone (the simulator makes no key that ends); a screenshot or recording on the iPhone, for which the notice is only written; the vault filled to its limits; TalkBack and VoiceOver.
+**Tried on a real phone** is only [filling in and keeping](#keeping-what-was-typed), on one Samsung S26. **Not tried** there: recovery, a second phone, a face, and how long Argon2id takes; where that phone keeps the keys was not looked at. Not tried at all: a real iPhone; Touch ID; what a new face does on an iPhone (the simulator makes no key that ends); a screenshot or recording on the iPhone, for which the notice is only written; the vault filled to its limits; TalkBack and VoiceOver.
 **No independent person has reviewed it**, and that agent does not count as one: made-up secrets only until then, and the app says so on each page of the vault.
 
 ## Open decisions
@@ -927,9 +936,9 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 |------|--------|-----------------|
 | Kasa 2 (ATS-79) | nothing; measured | done: [what it showed](#what-the-key-trial-showed) |
 | Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). Done |
-| Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **not tried on real phones** |
+| Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **recovery and a second phone not tried on real phones** |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | match of site or app. Built: [Android fills in, the iPhone copies](#filling-in-on-the-phone); [the file](#taking-in-another-password-managers-file) on both |
-| ATS-96 | all addresses of one site, keeping what was typed | [the rule for a site](#which-addresses-are-one-site), for the phone and the Mac's browser; [keeping](#keeping-what-was-typed) on Android |
+| ATS-96 | all addresses of one site, keeping what was typed | [the rule for a site](#which-addresses-are-one-site), for the phone and the Mac's browser; [keeping](#keeping-what-was-typed) on Android, four cases of it tried on a real phone |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); [tried on a real Mac](../chats-user.md#state) with the example project |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried](#what-the-services-first-version-does), also [installed on a real Mac](#the-service-on-a-real-mac); restart and sleep not tried |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |

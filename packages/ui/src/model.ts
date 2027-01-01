@@ -1280,12 +1280,13 @@ export function managerTalks(state: Pick<ManagerState, "log" | "queued">): Talk[
   return talks;
 }
 
-/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. And why it cannot be brought to the front. */
+/** What to know of a chat's Terminal windows before closing one: its disk is full, it looks frozen, or its session has ended and it still stands. And why it cannot be brought to the front. */
 export function windowNotes(model: Model, agentId: string, t: T): string[] {
   const stuck = model.runners?.windows?.some((w) => w.agent === agentId && w.stuck);
+  const unkept = model.runners?.windows?.some((w) => w.agent === agentId && w.unkept);
   const left = (model.runners?.left ?? []).filter((l) => l.agent === agentId);
   const control = model.runners?.control?.[agentId];
-  return [...(control ? [t(control === "asking" ? "err_automationAsks" : "err_automation")] : []), ...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
+  return [...(control ? [t(control === "asking" ? "err_automationAsks" : "err_automation")] : []), ...(unkept ? [t("win_unkept")] : []), ...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
 }
 
 /** The open Terminal window a task runs in, if any. */

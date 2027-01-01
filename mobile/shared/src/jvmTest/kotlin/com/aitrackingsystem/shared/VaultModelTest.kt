@@ -515,6 +515,71 @@ class VaultModelTest {
         assertTrue(hub.vaults.values.single().book.newest.member(b.kid) == null)
     }
 
+    /** What the warning says is what the person is asked then: items, whenever they were written, and not each change of them. */
+    @Test
+    fun theWarningCountsWhatIsClosedAnew() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        a.away()
+        a.add("Written before")
+        assertTrue(b.model.newKit(), "${b.view}")
+        val kit = b.view.fresh!!
+        assertTrue(b.model.tryKit(kit.text, kit.words, "Trial"))
+        b.look { it.waiting == 0 }
+        val (c, _) = recovered(kit, setOf(b.kid))
+        a.online = true
+        a.look { it.again }
+        assertEquals(1, a.view.anew)
+
+        // It is known here now who is in. What is written from here on waits behind the other, and goes with it.
+        a.model.unlock()
+        a.add("Written after")
+        assertEquals(2, a.view.anew)
+        assertTrue(a.change(a.entry("Written after"), "Written after 2"))
+        assertEquals(2, a.view.anew, "the same item, changed again")
+        a.add("Gone")
+        assertEquals(3, a.view.anew)
+        assertTrue(a.entry("Gone").let { a.model.delete(it.item, it.sides.map { v -> v.ver }) }, "${a.view}")
+        assertEquals(2, a.view.anew, "never sent, and deleted again")
+        assertEquals(5, a.view.waiting)
+        assertTrue(a.view.again)
+
+        a.asked.clear()
+        assertTrue(a.model.again(), "${a.view}")
+        assertEquals(listOf(2), a.asked.filter { it.step == VaultStep.Again }.map { it.count })
+        a.look("sent") { it.waiting == 0 && !it.again && it.anew == 0 }
+        c.look { it.items.size == 3 }
+        assertEquals(setOf("Trial", "Written before", "Written after 2"), c.view.items.map { it.text.title }.toSet())
+    }
+
+    @Test
+    fun whatWasDeletedBeforeItWentIsNothingToCloseAnew() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        a.away()
+        a.add("Gone")
+        assertTrue(b.model.newKit(), "${b.view}")
+        val kit = b.view.fresh!!
+        assertTrue(b.model.tryKit(kit.text, kit.words, "Trial"))
+        b.look { it.waiting == 0 }
+        recovered(kit, setOf(b.kid))
+        a.online = true
+        a.look { it.again }
+        a.model.unlock()
+        assertTrue(a.entry("Gone").let { a.model.delete(it.item, it.sides.map { v -> v.ver }) }, "${a.view}")
+        assertEquals(0, a.view.anew)
+        assertTrue(a.view.again)
+        a.asked.clear()
+        assertTrue(a.model.again(), "${a.view}")
+        assertEquals(emptyList(), a.asked.filter { it.step == VaultStep.Again })
+        a.look("nothing waits") { it.waiting == 0 && !it.again }
+        assertEquals(setOf("Trial"), a.view.items.map { it.text.title }.toSet())
+    }
+
     @Test
     fun aPhoneIsTakenOut() = runBlocking {
         val a = TestPhone()

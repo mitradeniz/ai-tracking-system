@@ -138,9 +138,9 @@ export function resetTime(text: string, now = Date.now(), past?: number): number
     }
     if (ms > 0) return now + Math.round(ms);
   }
-  // "resets 3pm (Europe/Istanbul)", "resets Mon 9am", "try again at 3:05 PM", "will reset at 15:00".
+  // "resets 3pm (Europe/Istanbul)", "resets Mon 9am", "try again at 3:05 PM", "will reset at 15:00", "set to continue automatically at 9pm".
   m =
-    /(?:resets?|reset at|again at|available at|until)\s+(?:at\s+)?(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(?([A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?|UTC)\)?)?/i.exec(
+    /(?:resets?|reset at|again at|automatically at|available at|until)\s+(?:at\s+)?(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(?([A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?|UTC)\)?)?/i.exec(
       text,
     );
   if (m && (m[3] || m[4])) {

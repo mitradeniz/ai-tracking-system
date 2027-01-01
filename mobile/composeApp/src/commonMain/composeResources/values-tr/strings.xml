@@ -901,8 +901,10 @@
     <string name="vault_forget_yes">Evet, kaldır</string>
     <string name="vault_behind">Kasanın geçmişinde eksik var, eksik olan: %1$s. Gördüklerin doğru ama yeni değişiklikler eksik olabilir. Yeniden isteniyor.</string>
     <string name="vault_behind_hub">hub</string>
-    <string name="vault_again">Bunları yazdığından beri kasadaki telefonlar değişti: %1$d. Gitmeden önce yeniden kapatılmaları gerekiyor.</string>
+    <string name="vault_again">Kasadaki telefonlar değişti. Burada bekleyenler gitmeden önce yeniden kapatılmalı. Kayıt: %1$d</string>
+    <string name="vault_again_none">Kasadaki telefonlar değişti. Burada bekleyenler gitmeden silindi, gönderilecek bir şey kalmadı.</string>
     <string name="vault_again_yes">Yeniden kapat ve gönder</string>
+    <string name="vault_again_clear">Bekleyenleri temizle</string>
     <string name="vault_unclosed">Kasadaki herkesin henüz açamadığı kayıt: %1$d</string>
     <string name="vault_unclosed_yes">Tamamla</string>
     <string name="vault_shut">Bu telefon şu kayıtlardaki bir gizli bilgiyi açamıyor: %1$s. Açabilen telefonun kasasında "Tamamla"ya bas. Öyle bir telefon yoksa o bilgi kayıp.</string>

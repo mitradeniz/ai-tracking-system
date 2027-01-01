@@ -66,6 +66,7 @@ import com.aitrackingsystem.shared.VaultSigner
 import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.FakeMaker
 import com.aitrackingsystem.shared.RosterBody
+import com.aitrackingsystem.shared.VaultEntry
 import com.aitrackingsystem.shared.VaultHub
 import com.aitrackingsystem.shared.VaultJoin
 import com.aitrackingsystem.shared.VaultOpenKey
@@ -626,6 +627,52 @@ class VaultScreenTest {
         assertEquals(3, model.view.value.count)
         s.waitFor("no second list any more") { "Join the lists" !in s.texts() }
         s.shot("joined")
+    }
+
+    @Test
+    fun whatIsClosedAnewIsCountedAsThePersonIsAsked() = closedAnew("Who is in the vault has changed.", "Items: 2", "Close anew and send", "there is nothing to send.", "Clear what waits", "Waiting to go to the hub")
+
+    @Test
+    @Config(qualifiers = "tr-w390dp-h1800dp-mdpi")
+    fun whatIsClosedAnewIsCountedInTurkish() = closedAnew("Kasadaki telefonlar değişti.", "Kayıt: 2", "Yeniden kapat ve gönder", "gönderilecek bir şey kalmadı.", "Bekleyenleri temizle", "Hub'a gitmeyi bekleyen")
+
+    private fun closedAnew(why: String, items: String, send: String, nothing: String, clear: String, waits: String) {
+        ready()
+        suspend fun save(title: String, item: VaultEntry? = null) = assertTrue(model.save(VaultDraft(item?.item, item?.sides?.single()?.ver, title, "", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECRET)))), "${model.view.value.problem}")
+        fun entry(title: String) = model.view.value.items.single { it.text.title == title }
+        suspend fun gone(title: String) = entry(title).let { assertTrue(model.delete(it.item, it.sides.map { v -> v.ver }), "${model.view.value.problem}") }
+        val other = Other()
+        hub.joins += other.join
+        runBlocking {
+            assertTrue(model.findPhone(hub.reader.code(other.join)))
+            assertTrue(model.letPhoneIn(), "${model.view.value.problem}")
+            withTimeout(10_000) { model.view.first { it.waiting == 0 && it.unclosed == 0 && it.hub == VaultHub.Same } }
+            hub.down = true
+            save("Before")
+            // Meanwhile the other phone changes who is in, or what they have.
+            val book = hub.vaults.values.single().book
+            val next = book.newest.body.let { b -> b.copy(n = b.n + 1, vault = book.newest.vault, prev = book.newest.hash, members = b.members.map { if (it.role == "kit") it.copy(tried = it.tried!! + 1) else it }, list = b.list.copy(grants = emptyList()), sweep = b.sweep.copy(grants = emptyList())) }
+            assertEquals(null, book.take(other.signed("vault.roster", Json.encodeToJsonElement(RosterBody.serializer(), next).jsonObject), nowMillis()))
+            hub.down = false
+            model.look()
+            withTimeout(10_000) { model.view.first { it.again } }
+            save("After")
+            save("After 2", entry("After"))
+            save("Gone")
+            gone("Gone")
+        }
+        val s = screen()
+        s.await(send)
+        assertEquals("$why|$items", s.texts().single { it.startsWith(why) }.let { it.substringBefore(". ") + ".|" + it.substringAfterLast(". ") })
+        assertTrue(model.view.value.waiting == 5 && s.texts().none { it.startsWith(waits) }, "one number for one thing: ${s.texts()}")
+        s.fits(390)
+        s.shot("anew-${java.util.Locale.getDefault().language}")
+        runBlocking { gone("Before"); gone("After 2") }
+        s.await(clear)
+        assertTrue(s.texts().single { it.startsWith(why) }.endsWith(nothing), "${s.texts()}")
+        assertTrue(send !in s.texts())
+        s.touch(clear)
+        s.waitFor("nothing waits") { !model.view.value.again && model.view.value.waiting == 0 && clear !in s.texts() }
     }
 
     /** Nobody unlocks for it: the words are typed before there is a vault here. */

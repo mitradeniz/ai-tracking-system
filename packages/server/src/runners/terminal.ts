@@ -197,8 +197,10 @@ function relayLines(relay: { script: string; ctl: string }, program: string, arg
  * the CLI runs and keeps that in <ctl>.window ("id 123"). Once the CLI has ended it writes there whether that
  * window still stands ("open", "closed", "unknown"), and closes it (only a window of one tab, with nothing
  * running in it any more). In Terminal the window's title is what the tracker writes to <ctl>.title, with the sign
- * of the CLI's own title behind it (see Titles). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
- * <ctl>.left while a window whose session ended could not be closed.
+ * of the CLI's own title behind it (see Titles). <ctl>.full is there while <ctl>.screen cannot be written (the
+ * disk is full): the window goes on without that record. <ctl>.stuck is there while Terminal takes nothing of what
+ * the CLI shows, and <ctl>.left while a window whose session ended could not be closed. When the relay itself fails
+ * it ends the session, for certain after some seconds, instead of leaving a window nobody can use.
  */
 export const RELAY = String.raw`import json, os, pty, re, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
 
@@ -213,6 +215,14 @@ STUCK_S = 10
 DRAWN_S = 10
 # How often an ended window that could not be closed is looked at again.
 LEFT_S = 30
+# The record could not be written (a full disk): tried again this often, with this much at once, and told as kept
+# once it went well for so long.
+AGAIN_S = 2
+ROOM = 65536
+SURE_S = 10
+# So long a session that lost its terminal may take to end by itself, and then to follow each signal.
+ALONE_S = 30
+ENDS_S = 5
 
 # Every window with its tabs: their terminal, and whether a program runs in them. A window being closed is left out.
 WINDOWS = '''on run
@@ -272,9 +282,24 @@ def own_window(listing, name):
     own = [wid for wid, tabs in windows(listing) if tabs.get(name) == "true"]
     return own[0] if len(own) == 1 else None
 
+def put(name, text):
+    # A small file about the session. On a full disk there is none: the window works without it.
+    try:
+        with open(name, "w", opener=private) as f:
+            f.write(text)
+        return True
+    except OSError:
+        drop(name)
+        return False
+
+def drop(name):
+    try:
+        os.unlink(name)
+    except OSError:
+        pass
+
 def note(ctl, text):
-    with open(ctl + ".window", "w", opener=private) as f:
-        f.write(text)
+    put(ctl + ".window", text)
 
 def learn_window(ctl, name, own, over):
     # Learned while the session runs, never looked up by the name once it ended.
@@ -283,8 +308,8 @@ def learn_window(ctl, name, own, over):
             return
         wid = own_window(ask(WINDOWS) or "", name)
         if wid:
-            note(ctl, "id " + wid)
             own.append(wid)
+            note(ctl, "id " + wid)
             return
 
 def standing(wid, name):
@@ -339,15 +364,11 @@ def leave_window(ctl, wid, name):
             if not used and ask(CLOSE_WINDOW, wid, name) == "closed":
                 break
             if about and told != used and (used or not waits):
-                with open(ctl + ".left.new", "w", opener=private) as f:
-                    json.dump(dict(about, helper=os.getpid(), used=used), f)
-                os.rename(ctl + ".left.new", ctl + ".left")
-                told = used
+                if put(ctl + ".left.new", json.dumps(dict(about, helper=os.getpid(), used=used))):
+                    os.rename(ctl + ".left.new", ctl + ".left")
+                    told = used
     finally:
-        try:
-            os.unlink(ctl + ".left")
-        except OSError:
-            pass
+        drop(ctl + ".left")
         os._exit(0)
 
 class Titles:
@@ -415,6 +436,101 @@ class Titles:
         data, self.held = self.held, b""
         return data
 
+class Record:
+    # What the chat shows, kept in <ctl>.screen for the tracker. When it cannot be written (the disk is full) only the
+    # record stops: the window goes on. The tracker is told with <ctl>.full, which is the empty <ctl>.spare by another
+    # name, as a full disk may have no room for a new file. Once there is room the record starts over, with the
+    # screen drawn anew: what was shown meanwhile is not in it.
+    def __init__(self, ctl, redraw):
+        self.name, self.mark, self.spare, self.redraw = ctl + ".screen", ctl + ".full", ctl + ".spare", redraw
+        self.file, self.again, self.since, self.told = None, None, 0, False
+        drop(self.mark)
+        put(self.spare, "")
+        try:
+            self.open()
+        except OSError:
+            self.fail()
+
+    def open(self):
+        if self.file is None:
+            self.file = open(self.name, "ab", buffering=0, opener=private)
+
+    def put(self, data):
+        # A disk that is nearly full may take a part only.
+        while data:
+            n = self.file.write(data)
+            if not n:
+                raise OSError("nothing was written")
+            data = data[n:]
+
+    def empty(self):
+        self.file.truncate(0)
+        self.file.seek(0)
+
+    def write(self, data):
+        if self.again is not None:
+            return
+        try:
+            if self.file.tell() > 4000000:
+                self.empty()
+            self.put(data)
+        except OSError:
+            self.fail()
+
+    def fail(self):
+        self.again = time.monotonic() + AGAIN_S
+
+    def look(self):
+        now = time.monotonic()
+        if self.again is not None and now >= self.again:
+            try:
+                self.open()
+                self.put(b" " * ROOM)
+                self.empty()
+                self.again, self.since = None, now
+                self.redraw()
+            except OSError:
+                self.fail()
+        lost = self.again is not None or (self.told and now - self.since < SURE_S)
+        if lost != self.told:
+            self.tell(lost)
+
+    def tell(self, lost):
+        old, new = (self.spare, self.mark) if lost else (self.mark, self.spare)
+        try:
+            os.rename(old, new)
+            self.told = lost
+        except OSError:
+            if lost:
+                self.told = put(new, "")
+            else:
+                drop(old)
+                self.told = os.path.exists(old)
+
+    def close(self):
+        drop(self.mark)
+        drop(self.spare)
+
+def ending(pid, hurry):
+    # Waits for the session's end, and gives its code. Not for ever: nobody reads its terminal any more. "hurry": it
+    # lost the relay, and is told at once; otherwise it gave its terminal back and may take a while.
+    steps = [(0 if hurry else ALONE_S, signal.SIGHUP), (ENDS_S, signal.SIGTERM), (ENDS_S, signal.SIGKILL)]
+    until = time.monotonic() + steps[0][0]
+    while True:
+        try:
+            done, status = os.waitpid(pid, os.WNOHANG)
+        except OSError:
+            return 0
+        if done:
+            return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+        if steps and time.monotonic() >= until:
+            try:
+                os.kill(pid, steps.pop(0)[1])
+            except OSError:
+                pass
+            until = time.monotonic() + (steps[0][0] if steps else 0)
+        time.sleep(0.05)
+
 class Shown:
     # What the chat shows, on its way to the window. Terminal may stop taking it: the relay does not wait
     # for it then, so messages, keys and the end of the session still go through. All of it is in
@@ -471,14 +587,10 @@ class Shown:
         if stuck == self.told:
             return
         self.told = stuck
-        try:
-            if stuck:
-                with open(self.mark, "w", opener=private):
-                    pass
-            else:
-                os.unlink(self.mark)
-        except OSError:
-            pass
+        if stuck:
+            put(self.mark, "")
+        else:
+            drop(self.mark)
 
     def finish(self):
         # A moment for the last of it; a terminal that takes nothing is not waited for.
@@ -506,11 +618,11 @@ def main():
     ctl = sys.argv[1]
     argv = sys.argv[sys.argv.index("--") + 1:]
     fifo = ctl + ".in"
+    drop(fifo)
     try:
-        os.unlink(fifo)
+        os.mkfifo(fifo, 0o600)
     except OSError:
         pass
-    os.mkfifo(fifo, 0o600)
     pid, master = pty.fork()
     if pid == 0:
         try:
@@ -521,8 +633,6 @@ def main():
     # Writing to Claude Code never blocks the relay: what it does not take yet waits in "pending", and
     # the relay keeps reading the tracker's pipe and drawing the screen meanwhile.
     fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
-    with open(ctl + ".relay", "w", opener=private) as f:
-        f.write(str(os.getpid()))
     tty_in = os.isatty(0)
 
     def resize(*_, more=0):
@@ -561,17 +671,33 @@ def main():
     if tty_in and os.environ.get("TERM_PROGRAM") == "Apple_Terminal":
         learning = threading.Thread(target=learn_window, args=(ctl, own_tty, own, over), daemon=True)
         learning.start()
-    typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-    keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-    screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
+    # The tracker's way into the window, and that the relay runs. Without room for them now: tried again until they are there.
+    typed, keep, here, later = None, None, False, 0
+
+    def appear():
+        nonlocal typed, keep, here, later
+        later = time.monotonic() + AGAIN_S
+        try:
+            if typed is None:
+                if not os.path.exists(fifo):
+                    os.mkfifo(fifo, 0o600)
+                typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+                keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                sources.append(typed)
+        except OSError:
+            return
+        here = put(ctl + ".relay", str(os.getpid()))
+
+    sources = [0] if tty_in else []
+    appear()
+    screen = Record(ctl, redraw)
     titles = Titles(ctl)
     shown = Shown(ctl, redraw, titles)
     titles.look()
     if titles.text:
         # Terminal puts the folder the window was opened in before each title, which is not the chat's: in this window none.
         shown.add(b"\x1b]7;\x07" + titles.new())
-    sources = [typed] + ([0] if tty_in else [])
-    pending = b""
+    pending, broken = b"", None
     try:
         while True:
             try:
@@ -582,6 +708,9 @@ def main():
             if shown.fd in writable and shown.wait:
                 shown.draw()
             shown.tell()
+            screen.look()
+            if not here and time.monotonic() >= later:
+                appear()
             titles.look()
             title = titles.new()
             if title:
@@ -601,9 +730,6 @@ def main():
             else:
                 data = None
             if data:
-                if screen.tell() > 4000000:
-                    screen.truncate(0)
-                    screen.seek(0)
                 screen.write(data)
                 if back:
                     back[1] = True
@@ -611,10 +737,15 @@ def main():
                 if data:
                     shown.add(data)
             if 0 in ready:
-                data = os.read(0, 4096)
+                try:
+                    data = os.read(0, 4096)
+                except BlockingIOError:
+                    data = None
+                except OSError:
+                    data = b""
                 if data:
                     pending += data
-                else:
+                elif data is not None:
                     sources.remove(0)
             if typed in ready:
                 try:
@@ -628,33 +759,38 @@ def main():
                     pass
                 except OSError:
                     pending = b""
+    except Exception as e:
+        # Nobody passes its keys and its output on any more: the session ends, and the tracker learns why.
+        broken = "The window's relay failed (%s: %s), so its session was ended." % (type(e).__name__, e)
     finally:
-        if titles.held:
-            shown.add(titles.rest())
-        shown.finish()
+        try:
+            if titles.held:
+                shown.add(titles.rest())
+            if broken:
+                said = ("\r\n\x1b[0m" + broken + "\r\n").encode("utf-8", "replace")
+                screen.write(said)
+                shown.add(said)
+            shown.finish()
+        except Exception:
+            pass
         if saved is not None:
             try:
                 termios.tcsetattr(0, termios.TCSANOW, saved)
             except termios.error:
                 pass
-        code = 0
-        try:
-            _, status = os.waitpid(pid, 0)
-            code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
-        except OSError:
-            pass
+        if broken:
+            os.close(master)
+        code = ending(pid, bool(broken))
         # Its process id is nobody's any more.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        with open(ctl + ".exit", "w", opener=private) as f:
-            f.write(str(code))
+        put(ctl + ".exit", str(code))
         for name in (fifo, ctl + ".relay"):
-            try:
-                os.unlink(name)
-            except OSError:
-                pass
-        os.close(typed)
-        os.close(keep)
+            drop(name)
+        screen.close()
+        for fd in (typed, keep):
+            if fd is not None:
+                os.close(fd)
         over.set()
         if learning:
             learning.join(4)
@@ -663,6 +799,27 @@ def main():
 
 main()
 `;
+
+/**
+ * The session a window's relay runs: the process with a terminal and a session of its own among those the relay
+ * started. Null when the process is not that relay, or has no such one. ("ctl" is in the relay's command line, so a
+ * process id macOS gave out again is not taken for it.)
+ */
+export async function sessionOf(relay: number, ctl: string, run: typeof runProgram = runProgram): Promise<number | null> {
+  if (!(await isRelay(relay, ctl, run))) return null;
+  const list = await run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty="], 5000).catch(() => "");
+  for (const line of list.split("\n")) {
+    const [pid, parent, group, tty] = line.trim().split(/\s+/);
+    if (Number(parent) === relay && pid === group && tty && !/^\?+$|^-$/.test(tty)) return Number(pid);
+  }
+  return null;
+}
+
+/** Whether a process is the relay of the window with these files. */
+export async function isRelay(pid: number, ctl: string, run: typeof runProgram = runProgram): Promise<boolean> {
+  const command = await run("ps", ["-ww", "-o", "command=", "-p", String(pid)], 5000).catch(() => "");
+  return command.includes(` ${ctl} -- `);
+}
 
 /** Whether the process written to a pid file is still running. */
 export function pidAlive(pidFile: string, read: (f: string) => string): boolean {
