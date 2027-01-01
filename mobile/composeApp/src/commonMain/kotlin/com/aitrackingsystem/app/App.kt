@@ -77,7 +77,7 @@ import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Place { Home, Waiting, Project, Task, Info, Access, Chat, Settings, Look, Computers, Vault }
+enum class Place { Home, Waiting, Project, Task, Info, Access, Chat, Settings, Alerts, Look, Language, Computers, Hub, Devices, Strong, Phone, Remove, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -211,12 +211,22 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk, sought) { sought = null } }
     // Only for whoever came from a page: from the bar there is nothing to go back to but the eye, which is in the bar.
     val before = if (way.size > 2) ::back else null
+    /** Straight to the page and the words, unless the vault has to say first what is missing for it. */
+    fun toVault() {
+        if (model.vault?.view?.value?.let { it.unsure && it.signer && !it.signerUsed } == true) written.vault.page = VaultPages.Page.Kit
+        go(Place.Vault)
+    }
+    // Whoever comes back from one of its pages finds the settings where they were.
+    val kept = rememberSaveableStateHolder()
+    LaunchedEffect(Place.Settings in way) { if (Place.Settings !in way) kept.removeState(Place.Settings.name) }
+    val main = @Composable { kept.SaveableStateProvider(Place.Settings.name) { SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, ::go, ::toVault, before) } }
+    val from = stringResource(if (way.getOrNull(way.size - 2) == Place.Settings) Res.string.settings else Res.string.back)
     Column(Modifier.fillMaxSize()) {
         // The vault works without the computer, and says itself how it stands with the hub.
         if (state.away != null && here != Place.Home && here != Place.Vault) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
-                Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
+                Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings); go(Place.Alerts) } } }
                 Place.Waiting -> WaitingScreen(state, desk, sought) { sought = null }
                 // One that was opened and is gone does not leave its place to another project.
                 Place.Project -> if (project != null && (state.selected == null || project.id == state.selected)) page(project) else NoProject(state, desk)
@@ -226,15 +236,18 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 }
                 Place.Info -> if (project != null) InfoScreen(project, state, desk) else NoProject(state, desk)
                 Place.Access -> if (project != null) AccessScreen(project, state, desk) else NoProject(state, desk)
-                Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }, {
-                    // Straight to the page and the words, unless the vault has to say first what is missing for it.
-                    if (model.vault?.view?.value?.let { it.unsure && it.signer && !it.signerUsed } == true) written.vault.page = VaultPages.Page.Kit
-                    go(Place.Vault)
-                }, { go(Place.Look) }, before)
-                Place.Look -> LookScreen(settings) { back() }
-                Place.Computers -> ComputersScreen(state, model) { back() }
-                Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings) }, back = before) } ?: HomeScreen(state, desk)
+                Place.Chat -> ChatScreen(project, state, model, talk, desk.seek)
+                Place.Alerts -> given.alerts?.let { AlertsScreen(it, settings, from, ::back) } ?: main()
+                Place.Look -> LookScreen(settings, from, ::back)
+                Place.Language -> LanguageScreen(settings, from, ::back)
+                Place.Computers -> ComputersScreen(state, model, from, ::back)
+                Place.Hub -> HubScreen(state, from, ::back)
+                Place.Devices -> DevicesScreen(state, model, from, ::back)
+                Place.Strong -> state.strong?.let { StrongScreen(it, state, model, from, ::back) } ?: main()
+                Place.Phone -> PhoneScreen(state, given.keys, from, ::back)
+                Place.Remove -> given.onLeft?.let { RemoveScreen(state, model, ::toVault, it, from, ::back) } ?: main()
+                Place.Settings -> main()
+                Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings); go(Place.Strong) }, back = before) } ?: HomeScreen(state, desk)
             }
         }
         // The keyboard takes the bar's place.
@@ -252,7 +265,7 @@ private fun AwayLine(state: UiState) = Row(Modifier.fillMaxWidth().background(Lo
 /** The screens that belong to the eye, to the projects, and to the settings: their place in the bar is the chosen one there too. */
 private val OF_EYE = setOf(Place.Home, Place.Waiting)
 private val OF_PROJECTS = setOf(Place.Project, Place.Task, Place.Info, Place.Access)
-private val OF_SETTINGS = setOf(Place.Settings, Place.Look, Place.Computers)
+private val OF_SETTINGS = setOf(Place.Settings, Place.Alerts, Place.Look, Place.Language, Place.Computers, Place.Hub, Place.Devices, Place.Strong, Place.Phone, Place.Remove)
 
 /**
  * The five places: projects, the vault, the eye with how much waits for the person, the manager, the settings. Its words grow with the

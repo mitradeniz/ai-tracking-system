@@ -12,6 +12,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -584,8 +587,15 @@ class VaultScreenTest {
             override fun get(key: String): String? = null
             override fun set(key: String, value: String?) = Unit
         })
+        var at by mutableStateOf(Place.Settings)
         return Screen(Look.Holo) {
-            val here = @Composable { SettingsScreen(state, phone, kept, onLeft = { went += "left" }, alerts = null, keys = null, vault = { went += "to the vault" }) {} }
+            val here = @Composable {
+                when (at) {
+                    Place.Remove -> RemoveScreen(state, phone, { went += "to the vault" }, { went += "left" }, "Settings") { at = Place.Settings }
+                    Place.Strong -> StrongScreen(state.strong!!, state, phone, "Settings") { at = Place.Settings }
+                    else -> SettingsScreen(state, phone, kept, onLeft = { went += "left" }, alerts = null, keys = null, go = { at = it }, vault = { went += "to the vault" }) {}
+                }
+            }
             Box(Modifier.fillMaxSize().background(Look.current.colors.bg)) { if (large) Large(here) else here() }
         }
     }
@@ -702,6 +712,7 @@ class VaultScreenTest {
         val on = UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone", strong = StrongView(StrongView.Stage.On, Biometry.Ready))
         ready()
         settings(on).run {
+            touch("Fingerprint key")
             touch("Turn off the fingerprint key")
             waitFor("the vault") { texts().any { "Without this key the vault on this phone does not open any more." in it } }
         }
@@ -711,6 +722,7 @@ class VaultScreenTest {
     fun turningTheSigningKeyOffDuringAnUnfinishedRecoveryWarns() {
         unfinished()
         settings(UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone", strong = StrongView(StrongView.Stage.On, Biometry.Ready))).run {
+            touch("Fingerprint key")
             touch("Turn off the fingerprint key")
             waitFor("the warning") { texts().any { "The keys on this phone may be the only ones" in it } }
         }

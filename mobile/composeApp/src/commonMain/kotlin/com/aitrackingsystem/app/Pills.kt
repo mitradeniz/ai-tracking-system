@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aitrackingsystem.app.res.*
 
 /** Where the chosen pill of a strip stands in it: from, and to. */
 internal class Chosen { var at by mutableStateOf<Pair<Float, Float>?>(null) }
@@ -49,9 +52,9 @@ internal fun Strip(of: Any?, pills: @Composable Chosen.() -> Unit) {
     Row(Modifier.toTheEdges(20.dp).horizontalScroll(scroll).selectableGroup().padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) { chosen.pills() }
 }
 
-/** One of what can be chosen from, with how many it has; null: it does not say. */
+/** One of what can be chosen from, with how many it has; null: it does not say. "half": something is half written there. */
 @Composable
-internal fun Chosen.Pill(text: String, n: Int?, chosen: Boolean, role: Role = Role.RadioButton, hot: Boolean = true, choose: () -> Unit) {
+internal fun Chosen.Pill(text: String, n: Int?, chosen: Boolean, role: Role = Role.RadioButton, hot: Boolean = true, half: Boolean = false, choose: () -> Unit) {
     val c = Look.current.colors
     val shape = RoundedCornerShape(22.dp)
     // The finger's room is higher than what is seen.
@@ -65,6 +68,7 @@ internal fun Chosen.Pill(text: String, n: Int?, chosen: Boolean, role: Role = Ro
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
             Text(text, color = if (chosen) c.ink else c.strong, fontSize = 13.sp, fontWeight = if (chosen) FontWeight.Medium else null, maxLines = 1)
+            if (half) Icon(Icons.Pen, stringResource(Res.string.chat_half), Modifier.size(14.dp), tint = if (chosen) c.ink else c.strong)
             if (n != null) Text("$n", color = if (chosen) c.ink else if (n > 0 && hot) c.barYou else c.strong, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }

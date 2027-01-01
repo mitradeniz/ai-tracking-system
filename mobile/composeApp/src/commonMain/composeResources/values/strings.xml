@@ -71,6 +71,7 @@
         <item quantity="other">%1$d more wait</item>
     </plurals>
     <string name="waits_read">Read it all</string>
+    <string name="waits_look">Look</string>
     <string name="waits_hint">Touch a card for its details.</string>
     <string name="waits_hint_later">Touch a card for its details. Swipe it left to look at it later.</string>
     <string name="home_none_running">No task is running</string>
@@ -439,10 +440,11 @@
     <string name="chat_uploading">Sending image %1$d of %2$d…</string>
     <string name="chat_asked">Waiting for your computer to take it…</string>
     <string name="chat_to">You are writing to: %1$s</string>
-    <string name="chat_project">Project: %1$s. Choose another</string>
-    <string name="chat_projects_close">Close the list of projects</string>
+    <string name="chat_write_to">Write to %1$s</string>
+    <string name="chat_today">Today</string>
+    <string name="chat_answer">The manager's answer</string>
+    <string name="chat_hold">What you can do with this message</string>
     <string name="chat_half">half written</string>
-    <string name="chat_write">Write to the manager</string>
     <string name="chat_send">Send</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_not_now">Not sent now: send it when the connection is back.</string>
@@ -464,10 +466,17 @@
     <string name="set_connection">Connection</string>
     <string name="set_hub">Hub</string>
     <string name="set_state">State</string>
+    <string name="set_address">Address</string>
     <string name="set_live">Connected</string>
     <string name="set_computers">Devices this phone believes</string>
+    <plurals name="set_trusted_n">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="set_trusted">Trusted devices</string>
     <string name="set_code_check">Your computer, and the devices it approved. Each shows the same code on its own screen.</string>
     <string name="set_this_phone">This phone</string>
+    <string name="set_phone">This phone's code and keys</string>
     <string name="keys_signs">The key it signs with</string>
     <string name="keys_opens">The key it reads with</string>
     <string name="keys_hardware">In the phone's secure hardware</string>
@@ -541,6 +550,11 @@
     <string name="say_close">Close</string>
 
     <string name="set_alerts">Notifications</string>
+    <string name="set_on">On</string>
+    <string name="set_off">Off</string>
+    <string name="set_alerts_not_shown">On, but the phone does not show them</string>
+    <string name="set_alerts_late">On, but news may come late</string>
+    <string name="set_alerts_quiet">On, silent from %1$s to %2$s</string>
     <string name="alerts_ask">Shall the app tell you when something waits for you?</string>
     <string name="alerts_why">It then stays connected to your hub while it is closed. No other service is used. The phone asks you two things: whether the app may show notifications, and whether it may keep its connection while the phone sleeps. Without the second one, news can come late at night.</string>
     <string name="alerts_yes">Yes, tell me</string>
@@ -579,6 +593,12 @@
     <string name="choice_strong_none">This gives the chat a right, and this phone cannot ask for a fingerprint to sign it. Answer on your computer.</string>
     <string name="choice_strong_none_apple">This gives the chat a right, and this iPhone cannot ask for %9$s to sign it. Answer on your computer.</string>
     <string name="set_strong">Fingerprint key</string>
+    <string name="set_strong_on">Set up</string>
+    <string name="set_strong_off">Not set up</string>
+    <string name="set_strong_waiting">Waits to be approved on your computer</string>
+    <string name="set_strong_gone">A new one is needed</string>
+    <string name="set_strong_none">Not possible on this phone</string>
+    <string name="set_strong_look">Has to be looked after</string>
     <string name="set_strong_apple">%9$s key</string>
     <string name="set_devices">Devices on the hub</string>
     <string name="set_remove_strong">Your fingerprint is asked for as well, to remove the fingerprint key. If you do not confirm, that key is still deleted here, and stays in the list on your computer: remove it there.</string>

@@ -93,7 +93,7 @@ class LookTest {
     fun theSettingsLeadToTheChoice() {
         val settings = Settings(Kept("look" to "Ra"))
         var went = 0
-        Screen(Look.Ra) { SettingsScreen(UiState(), noPhone(), settings, null, null, null, look = { went++ }) {} }.touch("Dark")
+        Screen(Look.Ra) { SettingsScreen(UiState(), noPhone(), settings, null, null, null, go = { if (it == Place.Look) went++ }) {} }.touch("Dark")
         assertEquals(1, went)
         val screen = Screen(Look.Ra) { LookScreen(settings) {} }
         for ((name, choice) in mapOf("Light" to LookChoice.Light, "As the phone is" to LookChoice.Phone, "Green" to LookChoice.Holo, "Liquid glass" to LookChoice.Liquid, "Dark" to LookChoice.Dark)) {

@@ -166,10 +166,10 @@ class DockTest {
             s.touch("Settings")
             at("Settings", "Remove this phone".takeIf { it in s.texts() })
             assertFalse("Back" in s.texts(), "nothing to go back to but the eye")
-            s.touch("How your computers are doing")
-            at("Settings", "Back")
+            s.touch("Language")
+            at("Settings", "English")
             leave()
-            s.waitFor("the settings") { "How your computers are doing" in s.texts() && "Back" !in s.texts() }
+            s.waitFor("the settings") { "Trusted devices" in s.texts() && "English" !in s.texts() }
             s.back()
             at(eye)
         }

@@ -108,10 +108,13 @@ private fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) = Row(
     Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = c.main, checkedThumbColor = c.bg, uncheckedTrackColor = c.panel2, uncheckedThumbColor = c.soft, uncheckedBorderColor = c.line))
 }
 
+/** A minute of the day, as "23:30". */
+internal fun timeText(minute: Int) = "${minute / 60}".padStart(2, '0') + ":" + "${minute % 60}".padStart(2, '0')
+
 /** A time of day, by half hours. */
 @Composable
 private fun Time(name: String, minute: Int, change: (Int) -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-    val time = "${minute / 60}".padStart(2, '0') + ":" + "${minute % 60}".padStart(2, '0')
+    val time = timeText(minute)
     val (earlier, later) = stringResource(Res.string.quiet_earlier, name, time) to stringResource(Res.string.quiet_later, name, time)
     Text(name, Modifier.weight(1f), color = Look.current.colors.strong)
     LineButton("−", Modifier.semantics { contentDescription = earlier }) { change((minute + Quiet.DAY - 30) % Quiet.DAY) }

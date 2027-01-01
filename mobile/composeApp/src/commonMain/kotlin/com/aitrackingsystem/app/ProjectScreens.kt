@@ -329,7 +329,7 @@ private fun Standing(part: RingPart, tasks: List<BoardTask>, board: BoardDoc, op
                 words(Modifier.weight(1f))
                 Icon(Icons.Right, null, Modifier.size(16.dp), tint = c.soft)
             } else {
-                val answer = @Composable { m: Modifier -> AnswerPill(m) { open(t) } }
+                val answer = @Composable { m: Modifier -> SmallPill(stringResource(Res.string.task_answer), m) { open(t) } }
                 // Beside it as long as the title keeps the larger half of the line.
                 if (LocalDensity.current.fontScale <= 1.6f) Row(row, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     words(Modifier.weight(1f))
@@ -345,12 +345,12 @@ private fun Standing(part: RingPart, tasks: List<BoardTask>, board: BoardDoc, op
 
 /** Smaller than the buttons that answer: it leads to them. */
 @Composable
-private fun AnswerPill(modifier: Modifier, onClick: () -> Unit) {
+internal fun SmallPill(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Look.current.colors
     val shape = RoundedCornerShape(22.dp)
     Box(modifier.clip(shape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp), Alignment.Center, propagateMinConstraints = true) {
         Box(Modifier.wrapContentHeight().clip(shape).background(c.main).heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
-            Text(stringResource(Res.string.task_answer), color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+            Text(text, color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         }
     }
 }
