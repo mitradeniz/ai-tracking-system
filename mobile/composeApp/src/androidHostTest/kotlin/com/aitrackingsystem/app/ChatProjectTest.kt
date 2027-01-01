@@ -2,7 +2,8 @@ package com.aitrackingsystem.app
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.aitrackingsystem.shared.Attached
@@ -22,7 +23,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Whose manager a message goes to: the project that stands above it, and no other. */
@@ -53,27 +53,26 @@ class ChatProjectTest {
         ChatScreen(s.projects.find { it.id == s.selected } ?: s.projects.first(), s, phone, drafts)
     }
 
-    private fun Screen.choose(from: String, to: String) {
-        touch("Project: $from. Choose another")
-        touch(to)
-    }
+    private fun Screen.pills() = nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton }
+    private fun SemanticsNode.words(): List<String> = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + children.flatMap { it.words() }
+    private fun Screen.choose(name: String) = touch(pills().single { name in it.words() })
+    private fun Screen.chosen() = pills().single { it.config[SemanticsProperties.Selected] }.words()
+    private fun Screen.called() = field().config[SemanticsProperties.ContentDescription].single()
 
     private fun Screen.written() = field().config.getOrNull(SemanticsProperties.EditableText)?.text
 
     @Test
     fun aMessageGoesToTheChosenProject() {
         val s = screen()
-        assertTrue("You are writing to: Landing page" in s.texts())
-        assertFalse("Shop" in s.texts(), "the list is closed")
-        s.touch("Project: Landing page. Choose another")
-        for (t in listOf("50% · 1 running", "50% · nothing runs", "100% · All done")) assertTrue(t in s.texts(), "$t: ${s.texts()}")
-        s.touch("Shop")
-        assertFalse("Papers" in s.texts(), "it closes by itself")
-        assertTrue("You are writing to: Shop" in s.texts())
+        assertEquals(listOf("Landing page"), s.chosen())
+        assertEquals("Write to Landing page", s.called())
+        s.choose("Shop")
+        assertEquals(listOf("Shop"), s.chosen())
+        assertEquals("Write to Shop", s.called())
         s.write("How is the basket?")
         s.touch("Send")
         assertEquals(listOf("shop" to "How is the basket?"), phone.sent.map { it.project to it.text })
-        s.choose("Shop", "Papers")
+        s.choose("Papers")
         s.write("What is missing?")
         s.touch("Send")
         assertEquals("papers" to "What is missing?", phone.sent.last().let { it.project to it.text })
@@ -85,16 +84,14 @@ class ChatProjectTest {
         val s = screen()
         s.write("For the landing page")
         drafts.attach("site", listOf({ byteArrayOf(1) }))
-        s.choose("Landing page", "Shop")
+        s.choose("Shop")
         assertEquals("", s.written())
         assertTrue(SemanticsProperties.Disabled in s.button("Send").config, "there is nothing to send here")
         s.write("For the shop")
-        s.touch("Project: Shop. Choose another")
-        assertTrue("50% · 1 running · half written" in s.texts(), "${s.texts()}")
-        s.touch("Shop")
+        assertEquals(listOf(listOf("Landing page", "half written"), listOf("Shop", "half written"), listOf("Papers")), s.pills().map { it.words() })
         s.touch("Send")
         assertEquals(listOf(Triple("shop", "For the shop", 0)), phone.sent.map { Triple(it.project, it.text, it.images) })
-        s.choose("Shop", "Landing page")
+        s.choose("Landing page")
         assertEquals("For the landing page", s.written())
         s.touch("Send")
         assertEquals(Triple("site", "For the landing page", 1), phone.sent.last().let { Triple(it.project, it.text, it.images) })
@@ -106,7 +103,7 @@ class ChatProjectTest {
         val s = screen()
         val picture = CompletableDeferred<ByteArray>()
         drafts.attach("site", listOf({ picture.await() }))
-        s.choose("Landing page", "Shop")
+        s.choose("Shop")
         picture.complete(byteArrayOf(1))
         s.write("No picture here")
         s.touch("Send")
@@ -115,27 +112,13 @@ class ChatProjectTest {
         assertTrue(drafts.of("shop").images.isEmpty())
     }
 
-    @Test
-    fun theButtonAndTheListAreReadOut() {
-        for (look in Look.entries) {
-            phone.select(null)
-            val s = screen(look)
-            assertTrue(SemanticsActions.Expand in s.button("Project: Landing page. Choose another").config)
-            s.touch("Project: Landing page. Choose another")
-            assertTrue(SemanticsActions.Collapse in s.button("Project: Landing page. Choose another").config)
-            val rows = s.nodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Selected) }
-            assertEquals(listOf(true, false, false), rows)
-            assertTrue("50% done" in s.says(), "the ring")
-        }
-    }
-
     /** With one project there is nothing to choose, and nothing that could be mistaken. */
     @Test
     fun oneProjectHasNoList() {
         phone.state.update { it.copy(projects = it.projects.take(1)) }
         val s = screen()
         assertTrue("Landing page" in s.texts())
-        assertFalse(s.says().any { it.startsWith("Project:") } || s.texts().any { it.startsWith("You are writing") })
+        assertTrue(s.pills().isEmpty() && s.texts().none { it.startsWith("You are writing") })
     }
 
     /** On its side with the keyboard open the header is gone: whom it goes to stands above the field. */
@@ -155,8 +138,7 @@ class ChatProjectTest {
             // The manager is at work: its button to stop is there too.
             phone.state.update { it.copy(projects = it.projects.map { p -> p.copy(manager = ManagerDoc(enabled = true, running = true)) }) }
             val s = Screen(look) { Large { val now by phone.state.collectAsState(); ChatScreen(now.projects.first(), now, phone, drafts) } }
-            s.touch("Proje: Landing page. Başkasını seç")
-            s.fits(320)
+            s.fits(320, s.nodes().filter { SemanticsProperties.HorizontalScrollAxisRange in it.config })
         }
     }
 }

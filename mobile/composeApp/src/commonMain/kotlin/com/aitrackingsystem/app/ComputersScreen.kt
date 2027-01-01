@@ -35,9 +35,9 @@ private const val FULL = 90
 
 /** The person's computers: whether each is connected, and how busy it is. What was so earlier says when, and what is not known says why. */
 @Composable
-fun ComputersScreen(state: UiState, model: Phone, back: () -> Unit) = Scrolling {
+fun ComputersScreen(state: UiState, model: Phone, from: String = stringResource(Res.string.back), back: () -> Unit) = Scrolling {
     LaunchedEffect(model) { model.watchVitals() }
-    BackTo(stringResource(Res.string.back), back)
+    BackTo(from, back)
     Title(stringResource(Res.string.comp_title), 28.sp)
     // The same devices as in the settings, and only those that a device this phone trusts has called a computer.
     val computers = state.devices.filter { it.known && it.computer }

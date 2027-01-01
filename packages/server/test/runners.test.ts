@@ -139,6 +139,52 @@ async function lookWithAuthority(): Promise<{ run: any; prompt: string }> {
   return found!;
 }
 
+interface Look {
+  id: string;
+  trigger: string;
+  state: string;
+  startedAt: string;
+  message?: string;
+  error?: string;
+  actions: { type: string; task?: string; ok: boolean; detail: string }[];
+}
+
+/**
+ * The person writes to the manager, and only the look that reads this answers so: that look, when it has ended. The
+ * manager also looks by itself, when a chat stops or reports: before that one, or after it and before the test reads the
+ * log. With the same answer it would do the same first, or be refused after it, and stand in the log above it.
+ */
+async function lookFor(text: string, answer: object): Promise<Look> {
+  const log = async (): Promise<Look[]> => (await call("GET", `/api/projects/${key}/runners`)).json.manager.log;
+  const before = new Set((await log()).map((r) => r.id));
+  let look: Look | undefined;
+  process.env.FAKE_MANAGER_ANSWER = JSON.stringify(answer);
+  process.env.FAKE_MANAGER_TO = text;
+  try {
+    await call("POST", `/api/projects/${key}/manager/message`, { text });
+    await until(async () => (look = (await log()).find((r) => !before.has(r.id) && r.message === text && r.state === "done")) !== undefined, 15_000);
+  } finally {
+    delete process.env.FAKE_MANAGER_ANSWER;
+    delete process.env.FAKE_MANAGER_TO;
+  }
+  return look!;
+}
+
+/** Every look of the manager, oldest first, with why a step was refused. For a test that failed. */
+const looksSoFar = (): string[] =>
+  [...running.supervisor.state(key).log].reverse().flatMap((r) => [
+    `look ${r.startedAt} ${r.trigger} ${r.state}${r.message ? ` for "${r.message}"` : " by itself"}${r.error ? `: ${r.error}` : ""}`,
+    ...r.actions.map((a) => `  ${a.type} ${a.task ?? "-"} ${a.ok ? "done" : "refused"}: ${a.detail}`),
+  ]);
+
+/**
+ * When a limit resets, for a test that goes by the real clock. Not a fixed time of the day: for ten minutes after it the
+ * app rightly takes the notice for that of a limit that is over, and the test would fall at that time every day.
+ */
+const hoursAhead = (hours: number) => Date.now() + hours * 3_600_000;
+/** That time as Claude Code writes it, "3:30am": in this time zone, or the computer's own. */
+const clockText = (at: number, timeZone?: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone }).replace(/\s/g, "").toLowerCase();
+
 async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -185,7 +231,9 @@ beforeEach(async () => {
   key = running.manager.list()[0]!.key;
 });
 
-afterEach(async () => {
+afterEach(async ({ task }) => {
+  // Before it is closed: why the manager's step was refused stands nowhere else.
+  if (task.result?.state === "fail") console.error(["What the manager did:", ...looksSoFar()].join("\n"));
   await running.close();
 });
 
@@ -788,17 +836,8 @@ describe("agent runners", () => {
   it("merges a waiting task's PRs past the problems the merge answers, never past another one, and closes only its request for the go-ahead", { timeout: 25000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
-    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[]) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "T3'ü ilerlet" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+      return (await lookFor("T3'ü ilerlet", { actions, summary: "looked" })).actions as { type: string; ok: boolean; detail: string }[];
     };
     const issues = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").issues as { title: string; state?: string }[];
     try {
@@ -861,17 +900,8 @@ describe("agent runners", () => {
 
   it("closes the open problems of finished tasks, several in one look, and does nothing else on them", { timeout: 40000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
-    const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
     const look = async (actions: unknown[], text = "bitenlerdeki sorunları kapat") => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await state()).manager.log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text });
-      let m = (await state()).manager;
-      for (let i = 0; i < 250 && !(m.log.length > before && m.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        m = (await state()).manager;
-      }
-      return m.log[0].actions as { type: string; task?: string; ok: boolean; detail: string }[];
+      return (await lookFor(text, { actions, summary: "looked" })).actions as { type: string; task?: string; ok: boolean; detail: string }[];
     };
     const told = async () => [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
     const issues = async (id: string) => ((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === id).issues as { state?: string }[]).map((i) => i.state ?? "open");
@@ -1432,15 +1462,7 @@ describe("agent runners", () => {
     process.env.FAKE_FORMAT = "codex";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[]) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, reply: "ok" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "please" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as Array<{ type: string; ok: boolean; detail: string }>;
+      return (await lookFor("please", { actions, reply: "ok" })).actions as Array<{ type: string; ok: boolean; detail: string }>;
     };
     try {
       await setRunner("a", { provider: "codex", model: "gpt-fast", effort: "low", sessionId: "a-conversation" });
@@ -1697,17 +1719,8 @@ describe("agent runners", () => {
 
   it("lets the manager hold a task back when the person asks, and leaves it alone until then", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
-    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[]) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, reply: "ok" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "we look at T3 tomorrow at 10" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as Array<{ type: string; ok: boolean; detail: string }>;
+      return (await lookFor("we look at T3 tomorrow at 10", { actions, reply: "ok" })).actions as Array<{ type: string; ok: boolean; detail: string }>;
     };
     try {
       await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
@@ -1748,17 +1761,8 @@ describe("agent runners", () => {
   it("does not let the manager send nearly the same reply to a task again soon after", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
-    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (text: string) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "reply", task: "T3", text }], summary: "replied" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "look at T3" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions[0] as { ok: boolean; detail: string };
+      return (await lookFor("look at T3", { actions: [{ type: "reply", task: "T3", text }], summary: "replied" })).actions[0] as { ok: boolean; detail: string };
     };
     try {
       await setRunner("b", { provider: "codex" });
@@ -4008,17 +4012,20 @@ describe("Terminal runs (computer use)", () => {
 
   it("catches the plan's limit Claude Code hits in a window: the CLI waits, the task waits, Claude Code goes on by itself", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
+    const reset = hoursAhead(2);
+    // The same moment, as its notices write it with a time zone and without one.
+    const [there, here] = [clockText(reset, "Europe/Istanbul"), clockText(reset)];
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     const relay = await fakeRelay(opened[0]!.file);
     await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
     await waitFor("T3", "in_progress");
     // How much is used, as Claude Code shows it under its prompt.
-    await relay.show("\r\n  You've used 94% of your 5-hour limit · resets 3:30am (Europe/Istanbul) · /upgrade to keep using Claude Code\r\n");
-    await until(() => running.runs.health(key)[0]?.window?.usage === "94% of the 5-hour limit, resets 3:30am");
+    await relay.show(`\r\n  You've used 94% of your 5-hour limit · resets ${there} (Europe/Istanbul) · /upgrade to keep using Claude Code\r\n`);
+    await until(() => running.runs.health(key)[0]?.window?.usage === `94% of the 5-hour limit, resets ${there}`);
     // The limit: no hook says so, only the window.
     await relay.show(
-      "\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n\r\n⏺ Usage limit reached · set to continue automatically at\r\n  3:30am\r\n\x1b[2m────────\x1b[22m\r\n❯ \r\n\x1b[2m────────\x1b[22m\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n",
+      `\r\n  ⎿  You've hit your 5-hour limit · resets ${there} (Europe/Istanbul)\r\n\r\n⏺ Usage limit reached · set to continue automatically at\r\n  ${here}\r\n\x1b[2m────────\x1b[22m\r\n❯ \r\n\x1b[2m────────\x1b[22m\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n  Continuing automatically at ${here} · Esc to cancel · /usage-credits to continue now\r\n`,
     );
     await waitFor("T3", "blocked", 6000);
     let state = (await call("GET", `/api/projects/${key}/runners`)).json;
@@ -4029,7 +4036,7 @@ describe("Terminal runs (computer use)", () => {
     expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
     expect(running.runs.health(key)[0]?.window?.limited).toBe(true);
     // The notice drawn again is taken once.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n`);
     await new Promise((r) => setTimeout(r, 2500));
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; type: string }) => e.task === "T3" && e.type === "blocked");
     expect(events).toHaveLength(1);
@@ -4044,7 +4051,7 @@ describe("Terminal runs (computer use)", () => {
     state = (await call("GET", `/api/projects/${key}/runners`)).json;
     expect(state.limits).toEqual([]);
     // The old notice drawn again is not a new limit.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${here}\r\n  Continuing automatically at ${here} · Esc to cancel\r\n`);
     await new Promise((r) => setTimeout(r, 2000));
     expect((await call("GET", `/api/projects/${key}/runners`)).json.limits).toEqual([]);
     // Its turn ends with the task finished: the window waits for nothing, so the next message goes in.
@@ -4153,12 +4160,13 @@ describe("Terminal runs (computer use)", () => {
 
   it("lets a window take messages again once the limit it waited for is over, unless its task waits to go on by itself", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
+    const [first, second] = [clockText(hoursAhead(2)), clockText(hoursAhead(3))];
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     const relay = await fakeRelay(opened[0]!.file);
     await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
     await waitFor("T3", "in_progress");
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${first}\r\n  Continuing automatically at ${first} · Esc to cancel · /usage-credits to continue now\r\n`);
     await waitFor("T3", "blocked", 6000);
     expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
     // The person says the limit is over: the task it stopped goes on by itself, so its window still waits.
@@ -4170,7 +4178,7 @@ describe("Terminal runs (computer use)", () => {
     await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
     await until(() => running.runs.terminalBlocker(key, "b") === null, 4000);
     // Its task finished while the limit held: once the limit is over, its window takes messages again.
-    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 4:30am\r\n  Continuing automatically at 4:30am · Esc to cancel\r\n");
+    await relay.show(`\r\n  ⚠ Usage limit reached · limit resets ${second}\r\n  Continuing automatically at ${second} · Esc to cancel\r\n`);
     await until(() => running.runs.terminalBlocker(key, "b")?.includes("goes on by itself") === true, 6000);
     await running.runs.retryLimit(key, "b");
     expect(running.runs.terminalBlocker(key, "b")).toBeNull();
@@ -4184,7 +4192,7 @@ describe("Terminal runs (computer use)", () => {
     await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
     await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
     await waitFor("T3", "in_progress");
-    await relay.show("\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n");
+    await relay.show(`\r\n  ⎿  You've hit your 5-hour limit · resets ${clockText(hoursAhead(2), "Europe/Istanbul")} (Europe/Istanbul)\r\n`);
     await waitFor("T3", "blocked", 6000);
     // The person left two texts there: neither may get lost.
     relay.type("one\x13two");
@@ -4827,15 +4835,7 @@ describe("Terminal runs (computer use)", () => {
     process.env.FAKE_FORMAT = "claude";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[]) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "look at T3" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+      return (await lookFor("look at T3", { actions, summary: "looked" })).actions as { type: string; ok: boolean; detail: string }[];
     };
     try {
       await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -4997,15 +4997,7 @@ describe("Terminal runs (computer use)", () => {
     process.env.FAKE_FORMAT = "claude";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[]) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text: "look at T3" });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as { type: string; ok: boolean; detail: string; skipped?: string }[];
+      return (await lookFor("look at T3", { actions, summary: "looked" })).actions as { type: string; ok: boolean; detail: string; skipped?: string }[];
     };
     // What every look since did: a look of its own (it looks by itself too) may have carried it out first.
     const lookAll = async (actions: unknown[]) => {
@@ -5068,17 +5060,8 @@ describe("Terminal runs (computer use)", () => {
   it("takes a task for the person when they reply from the app, and hands it back from the app or through the manager", { timeout: 30000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
-    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[], text: string) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0]?.actions as { type: string; ok: boolean; detail: string }[];
+      return (await lookFor(text, { actions, summary: "looked" })).actions as { type: string; ok: boolean; detail: string }[];
     };
     try {
       await setRunner("b", { provider: "codex" });
@@ -5160,17 +5143,8 @@ describe("Terminal runs (computer use)", () => {
   it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
     process.env.FAKE_FORMAT = "claude";
-    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[], text: string) => {
-      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
-      const before = (await managerState()).log.length;
-      await call("POST", `/api/projects/${key}/manager/message`, { text });
-      let state = await managerState();
-      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
-        await new Promise((r) => setTimeout(r, 60));
-        state = await managerState();
-      }
-      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+      return (await lookFor(text, { actions, summary: "looked" })).actions as { type: string; ok: boolean; detail: string }[];
     };
     const issuesOf = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").issues as { title: string; state?: string }[];
     try {

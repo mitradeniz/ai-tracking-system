@@ -120,7 +120,7 @@ class ComputersTest {
             override fun get(key: String): String? = null
             override fun set(key: String, value: String?) = Unit
         })
-        Screen(Look.Ra) { SettingsScreen(state(), noPhone(), settings, null, null, null, { went += "from the settings" }) {} }.touch("How your computers are doing")
-        assertEquals(listOf("Computers", "from the settings"), went)
+        Screen(Look.Ra) { SettingsScreen(state(), noPhone(), settings, null, null, null, { went += "$it, from the settings" }) {} }.touch("Computers")
+        assertEquals(listOf("Computers", "Computers, from the settings"), went)
     }
 }

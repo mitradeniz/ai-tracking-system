@@ -15,10 +15,18 @@
     </plurals>
     <!-- The looks and the bar -->
     <string name="look_holo">Green</string>
-    <string name="look_ra">Ra</string>
+    <string name="look_holo_text">Always dark</string>
+    <string name="look_phone">As the phone is</string>
+    <string name="look_phone_text">When the phone turns dark, so does the app</string>
+    <string name="look_light">Light</string>
+    <string name="look_dark">Dark</string>
+    <string name="look_others">Other looks</string>
     <string name="look_liquid">Liquid glass</string>
+    <string name="look_liquid_text">Always light</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_eye">Eye: what waits for you</string>
+    <string name="nav_eye_waits">Eye: %1$d waiting for you</string>
+    <string name="nav_many">99+</string>
     <string name="nav_manager">Manager</string>
     <string name="back">Back</string>
     <string name="settings">Settings</string>
@@ -51,6 +59,21 @@
         <item quantity="one">%1$d task is running</item>
         <item quantity="other">%1$d tasks are running</item>
     </plurals>
+    <plurals name="home_running_rest">
+        <item quantity="one">%1$d task is running, the manager has the rest</item>
+        <item quantity="other">%1$d tasks are running, the manager has the rest</item>
+    </plurals>
+    <string name="waits_title">Waiting for you</string>
+    <string name="waits_all">All</string>
+    <string name="waits_none">Nothing of this project waits for you</string>
+    <plurals name="waits_more">
+        <item quantity="one">%1$d more waits</item>
+        <item quantity="other">%1$d more wait</item>
+    </plurals>
+    <string name="waits_read">Read it all</string>
+    <string name="waits_look">Look</string>
+    <string name="waits_hint">Touch a card for its details.</string>
+    <string name="waits_hint_later">Touch a card for its details. Swipe it left to look at it later.</string>
     <string name="home_none_running">No task is running</string>
     <string name="home_no_board">The board is on its way</string>
     <string name="home_no_board_hint">Your computer has not sent it to this phone yet. If it takes longer than a minute, close the app on your computer and open it again.</string>
@@ -108,33 +131,25 @@
     <string name="progress_percent">%1$d%</string>
     <!-- The ring, for a screen reader. -->
     <string name="progress_says">%1$d% done</string>
-    <plurals name="progress_of">
-        <item quantity="one">%1$d / %2$d task</item>
-        <item quantity="other">%1$d / %2$d tasks</item>
-    </plurals>
     <plurals name="progress_done_of">
         <item quantity="one">%1$d / %2$d task done</item>
         <item quantity="other">%1$d / %2$d tasks done</item>
-    </plurals>
-    <string name="progress_left">%1$d left</string>
-    <plurals name="progress_tasks_left">
-        <item quantity="one">%1$d task left</item>
-        <item quantity="other">%1$d tasks left</item>
     </plurals>
     <string name="progress_all">All done</string>
     <string name="progress_none">No tasks yet</string>
     <string name="progress_running">%1$d running</string>
     <string name="progress_still">nothing runs</string>
-    <plurals name="progress_you">
-        <item quantity="one">%1$d waits for you</item>
-        <item quantity="other">%1$d wait for you</item>
-    </plurals>
-    <string name="progress_bad">%1$d blocked</string>
-    <string name="progress_next">%1$d next</string>
-    <string name="progress_open">Left</string>
     <string name="project_more">More: project info, access, stop</string>
-    <string name="tasks_done">Finished</string>
     <string name="tasks_done_asks">Done, with a question for you</string>
+    <string name="filter_you">For you</string>
+    <string name="filter_run">Running</string>
+    <string name="filter_done">Done</string>
+    <string name="filter_none">There is none here</string>
+    <string name="filter_all">Show all tasks</string>
+    <string name="project_gone">This project is not there any more. Choose another one.</string>
+    <string name="task_blocks">Waits for this one</string>
+    <string name="task_more">More: everything you can do with this task</string>
+    <string name="tasks_further">Show more</string>
     <string name="tasks_older">Show older ones</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d more</item>
@@ -373,6 +388,7 @@
     <string name="stop_none">No task seems to be running.</string>
     <string name="stop_text">The chats stop and no new task starts by itself. What is half done waits where it is. You turn automatic starting on again on your computer.</string>
     <string name="stop_not">These cannot be reached and go on: %1$s</string>
+    <string name="stop_short">Stop</string>
     <string name="stop_yes">Stop everything</string>
     <!-- Time -->
     <string name="age_now">now</string>
@@ -424,10 +440,11 @@
     <string name="chat_uploading">Sending image %1$d of %2$d…</string>
     <string name="chat_asked">Waiting for your computer to take it…</string>
     <string name="chat_to">You are writing to: %1$s</string>
-    <string name="chat_project">Project: %1$s. Choose another</string>
-    <string name="chat_projects_close">Close the list of projects</string>
+    <string name="chat_write_to">Write to %1$s</string>
+    <string name="chat_today">Today</string>
+    <string name="chat_answer">The manager's answer</string>
+    <string name="chat_hold">What you can do with this message</string>
     <string name="chat_half">half written</string>
-    <string name="chat_write">Write to the manager</string>
     <string name="chat_send">Send</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_not_now">Not sent now: send it when the connection is back.</string>
@@ -449,10 +466,17 @@
     <string name="set_connection">Connection</string>
     <string name="set_hub">Hub</string>
     <string name="set_state">State</string>
+    <string name="set_address">Address</string>
     <string name="set_live">Connected</string>
     <string name="set_computers">Devices this phone believes</string>
+    <plurals name="set_trusted_n">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="set_trusted">Trusted devices</string>
     <string name="set_code_check">Your computer, and the devices it approved. Each shows the same code on its own screen.</string>
     <string name="set_this_phone">This phone</string>
+    <string name="set_phone">This phone's code and keys</string>
     <string name="keys_signs">The key it signs with</string>
     <string name="keys_opens">The key it reads with</string>
     <string name="keys_hardware">In the phone's secure hardware</string>
@@ -526,6 +550,11 @@
     <string name="say_close">Close</string>
 
     <string name="set_alerts">Notifications</string>
+    <string name="set_on">On</string>
+    <string name="set_off">Off</string>
+    <string name="set_alerts_not_shown">On, but the phone does not show them</string>
+    <string name="set_alerts_late">On, but news may come late</string>
+    <string name="set_alerts_quiet">On, silent from %1$s to %2$s</string>
     <string name="alerts_ask">Shall the app tell you when something waits for you?</string>
     <string name="alerts_why">It then stays connected to your hub while it is closed. No other service is used. The phone asks you two things: whether the app may show notifications, and whether it may keep its connection while the phone sleeps. Without the second one, news can come late at night.</string>
     <string name="alerts_yes">Yes, tell me</string>
@@ -564,6 +593,12 @@
     <string name="choice_strong_none">This gives the chat a right, and this phone cannot ask for a fingerprint to sign it. Answer on your computer.</string>
     <string name="choice_strong_none_apple">This gives the chat a right, and this iPhone cannot ask for %9$s to sign it. Answer on your computer.</string>
     <string name="set_strong">Fingerprint key</string>
+    <string name="set_strong_on">Set up</string>
+    <string name="set_strong_off">Not set up</string>
+    <string name="set_strong_waiting">Waits to be approved on your computer</string>
+    <string name="set_strong_gone">A new one is needed</string>
+    <string name="set_strong_none">Not possible on this phone</string>
+    <string name="set_strong_look">Has to be looked after</string>
     <string name="set_strong_apple">%9$s key</string>
     <string name="set_devices">Devices on the hub</string>
     <string name="set_remove_strong">Your fingerprint is asked for as well, to remove the fingerprint key. If you do not confirm, that key is still deleted here, and stays in the list on your computer: remove it there.</string>
@@ -749,6 +784,7 @@
     <!-- The vault -->
     <string name="vault">Vault</string>
     <string name="vault_trial_only">For trying only: put no real password in here. An independent expert has not checked the vault yet.</string>
+    <string name="vault_trial_short">For trying only: put no real password in here.</string>
     <string name="vault_soft">This phone keeps the vault's keys in software (an emulator or simulator). That is good for trying, never for secrets.</string>
     <string name="vault_what">Your passwords, on your phone. They are closed before they leave it; your computer and the hub cannot open them. It works while the computer is off.</string>
     <string name="vault_make">Set up a vault</string>
@@ -779,10 +815,13 @@
     <string name="vault_full_items">The vault is %1$d % full at the hub. Delete what you do not need: at the limit nothing new is taken.</string>
     <string name="vault_full_history">The vault's history is %1$d % full at the hub. At the limit no more changes are taken; what is there can still be opened.</string>
     <string name="vault_working">One moment…</string>
-    <string name="vault_search">Search</string>
+    <string name="vault_search">Search the vault</string>
     <string name="vault_add">Add</string>
     <string name="vault_empty">Nothing in here yet.</string>
     <string name="vault_not_found">Nothing found.</string>
+    <string name="vault_recent">Recently used</string>
+    <string name="vault_all">All · %1$d</string>
+    <string name="vault_more">More: everything else of the vault</string>
     <string name="vault_waits">Only on this phone yet</string>
     <string name="vault_conflict">Changed on two phones</string>
     <string name="vault_deleted_there">Deleted on %1$s, changed here meanwhile</string>
@@ -795,6 +834,10 @@
     <string name="vault_hide">Hide</string>
     <string name="vault_copy">Copy</string>
     <string name="vault_copied">Copied. It leaves the clipboard in 30 seconds.</string>
+    <string name="vault_copied_of">Copied: %1$s. It leaves the clipboard in 30 seconds.</string>
+    <string name="vault_copy_password">Copy the password: %1$s</string>
+    <string name="vault_copy_code">Copy the one-time code: %1$s</string>
+    <string name="vault_copy_api">Copy the API key: %1$s</string>
     <string name="vault_seconds">Closes in %1$d s</string>
     <string name="vault_code_seconds">New code in %1$d s</string>
     <string name="vault_old">Earlier passwords</string>
@@ -925,6 +968,8 @@
     <string name="vault_finger_unlock">Unlock the vault</string>
     <string name="vault_finger_unlock_text">Shows the names of your items. Each password asks on its own.</string>
     <string name="vault_finger_show">Open one secret</string>
+    <string name="vault_finger_copy">Copy one secret</string>
+    <string name="vault_finger_copy_text">It is not shown, and leaves the clipboard in 30 seconds.</string>
     <string name="vault_finger_keep">Keep the old password</string>
     <string name="vault_finger_keep_text">It is opened, to be kept beside the new one.</string>
     <string name="vault_finger_save">Save an item</string>

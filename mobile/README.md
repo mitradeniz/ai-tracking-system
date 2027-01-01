@@ -25,12 +25,21 @@ What it does now:
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote. The hub's address is yours to type: the app
   has none of its own. Later the phone keeps it, also when a new version is installed over the old one.
-- **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
-  cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
-  manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
-  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. Projects are on the eye's left, the manager on its
-  right, the settings (look, language, hub, computers and their codes) at the top.
-- **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
+- **The eye** in the middle: whether something waits for you, and the ring of all tasks. When nothing waits it is large. Else it makes
+  room for the first question, whose options (the recommended one filled) are on the screen before you scroll, in large type too: first
+  the eye gets smaller, then the question's longer texts are cut, never the options (`FirstLook`, `FirstCard`). The card leads to its task,
+  with all of the text. The first is the oldest that can be answered on this phone; an answered one keeps its place until the computer took it.
+  The others are a line each, the first four of them, and below them stands how far each project is.
+  A question that gives a chat a right (`strong`, an approval, a sign-in) is never cut, so a long one has to be scrolled before it is
+  answered. It has buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it.
+  The number on the eye in the bar says how much waits, on every screen.
+- **Waiting for you** (`WaitingScreen.kt`; a touch on one of those lines): everything that waits, whole, of all projects or of one. A card
+  moved to the left asks until when it shall be put off. The manager's note is left out when every sentence of it stands in the
+  question already (`Waiting.noteRepeats`); one word more, and it is shown.
+- **The bar at the bottom** has five places: projects, the vault, the eye, the manager, the settings (look, language, hub,
+  computers and their codes). Each is one touch away from everywhere. Back from a place of the bar is the eye; back from a page that
+  was opened from another page is that page. A phone that cannot have a vault has the other four.
+- **Stop**, at the top right of the eye's screen, asks first and says what it does: the chats stop, and automatic starting is off until you turn
   it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
 - **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
   holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the
@@ -57,16 +66,21 @@ What it does now:
   of it are shown.
   Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
   them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
-- **Projects**, each with its own eye, whose ring is a bar of how far the project is: done, running, and what is left. Below the name
-  stand the percentage, the tasks done of all (`85%`, `128 / 150 tasks`) and how many are left, with what waits for you or is blocked. The
-  numbers are the desktop app's (`Progress` in `shared/…/Ring.kt`, rounded the same way). A project without a task says so.
-- **A project's page**: the percentage and a bar with every sort of task, then what waits for you, what is blocked, what runs, and the next two
-  tasks with a button for the others. What is done is one closed line: opened, it shows the last five, and older ones when asked. *Project info*,
-  what each chat may do and *Stop all runs* are behind the three dots. It says when the computer wrote it, in amber when that computer cannot be
-  reached or the board is older than a day. A computer writes only when something changed.
-- **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
-  that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
-  start it. What is half written stays until the computer took it. When no answer comes the app says that it is
+- **Projects**: a project's page, with the others as pills above it (`Pills.kt`), each with how much of it waits for you. The one you looked at last is
+  shown; one that is gone does not leave its place to another. Below stand its eye, whose ring is a bar of how far the project is, the percentage, the tasks
+  done of all (`85%`, `128 / 150 tasks done`) and a bar with every sort of task. The numbers are the desktop app's (`Progress` in `shared/…/Ring.kt`,
+  rounded the same way). A project without a task says so.
+- **Its filters**: *For you* (with what a chat prepared), *Running*, *Next* and *Done*, and *Blocked* when something is, each with its number. Without one you see
+  what waits for you, what is blocked, what runs, and the next two tasks with a button for the others. A filter shows only its own tasks, long lists in steps of twenty;
+  touch it again, or the button below the list, for all of them. *Project info*, what each chat may do and *Stop all runs* are behind the three dots, with
+  who wrote the board and when. That stands on the page itself, in amber, when that computer cannot be reached or the board is older than a day. A computer
+  writes only when something changed.
+- **A task**: how it stands, its question, the manager's note, what its chat wrote last (two lines below a question, whole when touched), and the tasks it waits for or that wait for
+  it. The answers stay at the foot of the page, in sight however long the text above them is and in large type too, with *Write to the chat* and *Look at it later*
+  beside them. When they are so high that less than a quarter of the page would be left, the foot scrolls by itself (`WithFoot`). Where nothing can be picked, the one
+  thing that helps stands there: start it, or open its window for a sign-in. Everything that the computer names for the task (`can`) is behind the three dots: start it, write to the chat, look at it
+  later, leave to the manager, open its window, stop the chat; and so are the project's info and what each chat may do. An answer that gives a right shows all of what it allows once more before the fingerprint.
+  What is half written stays until the computer took it. When no answer comes the app says that it is
   not known whether it was done, also when sending failed on the way: it may have arrived. What the app says about a request names it, and
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
@@ -74,7 +88,7 @@ What it does now:
 - **With you, and what a chat waits for**: when you work on a task with its chat yourself, its card says *With you*, and its page since when and how long the manager leaves
   it alone. When the chat waits for something it started (CI, a deploy), the card and the page say what for, and until when at the latest if the computer knows. Once that time
   has passed nothing is said of it any more, also while the app is open. A computer that writes neither changes nothing on the screens.
-- **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
+- **What each chat may do**, from the project's or a task's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
 - **What a chat prepared for you** (opening a project, its code folder, cowork, automatic dispatch, taking it off the list) stands under the eye and on the project's page: who asks, what happens on which
@@ -95,11 +109,17 @@ What it does now:
   `composeApp/…/Marked.kt` draws them): headings, bold, italic, lists, quotes, code, tables and links to the web. A wide
   table or command moves sideways in its own place. Your own messages stay as you wrote them, and copying gives the answer with its marks.
   A task's page and its card show a chat's words the same way, but not a question that asks for a right: the command to allow may stand in it, so it is shown letter for letter.
-  *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
+  A long touch of a message opens what can be done with it (`ChatTalk.kt`): edit, copy, take back, send again; of an answer, copy. What is only possible for now, such
+  as *Take back*, also stands below the message. A screen reader opens the same like a button, and has each of them among its own actions.
+  *With my fingerprint*, the switch in the field, signs what you send, a change too, with the fingerprint key. It then counts like
   a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
   how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
-  Its header names the project: tapped, it lists them all, and the chosen one's manager is written to from then on. Above the field stands which project
-  a message goes to. Something half written, or an image, stays with the project it was meant for; the list says where there is something.
+  The projects are pills at the top, each with how much of it waits for you: the chosen one's manager is written to. The empty field names it too, and where the
+  keyboard leaves no room for the pills it stands above the field. Something half written, or an image, stays with the project it was meant for; a pen on its pill says so.
+  What of the project waits for you is a card below the conversation, and its button leads to the first of it.
+- **The settings** are short lines that say how it stands, each with a page of its own (`SettingsScreen.kt`): notifications, look, language; computers, hub, trusted
+  devices, fingerprint key; this phone's code and keys, and removing it. What has to be looked after says so in its line already: notifications that the phone does not
+  show, a key that waits to be approved, a key that is not in secure hardware. A phone that the hub does not take any more finds its removal at the top.
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
@@ -188,7 +208,7 @@ the key in its folder, so that it can still open what computers close for it; re
 Keystore (`PhoneCrypto.kt`)
 ([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
-**Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
+**Whether secure hardware keeps them** stands under *Settings → This phone's code and keys*, for the key it signs with and the one it reads with
 (`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
 
 ## The vault
@@ -196,6 +216,7 @@ Keystore (`PhoneCrypto.kt`)
 What it is and protects from, and what its first version leaves out: [vault.md](../docs/cloud/vault.md#what-the-phones-first-version-does). **Made-up secrets only**, until an independent person has reviewed it.
 
 - `VaultModel` (what a person does, what goes to the hub), `VaultBook` (which rosters and changes count), `Vault` (the closed format, held to `protocol/vectors/vault.json`), `VaultKit` with `Argon2` (the recovery page), `Totp`, `Passwords`: all in `shared`, the same on both phones.
+- The list (`VaultList.kt`): the finger is asked for on the way in (`Arriving`), an item's password is copied with one touch and a finger (`VaultModel.copied`), without being shown; what was used last stands above, the search below, and the rest behind the three dots. [What is kept of that, and how](../docs/cloud/vault.md#on-the-phone).
 - Of the phone itself: `VaultKeys` (`KeystoreVaultKeys.kt`; `VaultEnclave.swift`), `VaultFiles` (a folder in no backup), `BigMemory` (Argon2id takes 256 MiB, outside the app's heap on Android).
 - What chats ask for: `VaultAsk` (the question, the rules and what cannot be approved; the same as the service's `card.rs`), `VaultChats` in `composeApp` (the request, the service, the rules before and after). [What it does and what was tried](../docs/cloud/vault.md#on-the-phone-that-approves).
 - What the browser on the Mac asks for: `VaultBrowser` in `shared` (a form, an offered password) and in `composeApp` (their cards). [What it does and what was tried](../docs/cloud/vault.md#filling-in-the-macs-browser).
@@ -207,9 +228,13 @@ What it is and protects from, and what its first version leaves out: [vault.md](
 
 ## Looks and the eye
 
-`composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
+`composeApp/…/Look.kt` has the looks (green, Ra, Ra on a light ground, liquid glass): colors, corners and font, in one place.
 `LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
-`Look.current.colors` and never writes one itself. The app starts with Ra; the settings change it.
+`Look.current.colors` and never writes one itself. What the person chose is a `LookChoice`: *As the phone is* (Ra,
+light or dark with the system), *Light*, *Dark*, *Green* or *Liquid glass*; `ChosenLook(settings) { … }` turns it into
+a look, for every window of the app. A new phone starts with *As the phone is*. One that was in use before that choice
+came keeps the dark Ra (`Settings.startLook`). The eye of Ra has the same colors on both grounds; only its ring differs.
+`LookTest` measures that every text color has at least 4.5 to 1 on every ground, in every look.
 JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
 into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
 
@@ -217,9 +242,9 @@ into the app) and the texts (English and Turkish) are in `composeApp/src/commonM
 part per task (`shared/…/Ring.kt`: `ringOf` turns a board into parts, `ringArcs` into angles). It holds still
 when the phone's animations are off, and tells a screen reader what it shows ("2 tasks wait for you").
 
-![The four states in the three looks](docs/eye-moods.png)
+![The four states in the green look, in Ra and in liquid glass](docs/eye-moods.png)
 
-To see it with example data (debug builds only): `--es look holo|ra|liquid`, `--es page moods|sizes|rings`.
+To see it with example data (debug builds only): `--es look holo|ra|ralight|liquid`, `--es page moods|sizes|rings`.
 
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look ra --es page moods
@@ -229,8 +254,9 @@ adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look 
 
 A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
-from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
+from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look phone|light|dark|holo|liquid`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es vault phone` (the vault of the app itself in the bar; without it there is none),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
 `--es access off` (the computer takes no change of a chat's access), `--es requests on|newer` (what chats prepared: one of each sort, or one of a later app),

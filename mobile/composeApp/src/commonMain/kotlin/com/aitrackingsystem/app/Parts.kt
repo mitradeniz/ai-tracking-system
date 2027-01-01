@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -71,8 +72,8 @@ fun Title(text: String, size: TextUnit, modifier: Modifier = Modifier, align: Te
     Text(text, modifier.semantics { heading() }, color = Look.current.colors.strong, fontSize = size, fontWeight = FontWeight.Bold, textAlign = align, lineHeight = 1.2.em)
 
 @Composable
-fun Small(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.soft, align: TextAlign? = null) =
-    Text(text, modifier, color = color, fontSize = 13.sp, textAlign = align)
+fun Small(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.soft, align: TextAlign? = null, lines: Int = Int.MAX_VALUE) =
+    Text(text, modifier, color = color, fontSize = 13.sp, textAlign = align, maxLines = lines, overflow = if (lines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis)
 
 /** A device's code. A screen reader spells it; in large type it breaks between its fours. */
 @Composable
@@ -113,8 +114,8 @@ fun PlainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = 
     Press(text, modifier, enabled, Color.Transparent, null, Look.current.colors.strong, FontWeight.Medium, onClick)
 
 @Composable
-fun IconButton(icon: ImageVector, says: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
-    Box(modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = says, onClick = onClick).size(48.dp), contentAlignment = Alignment.Center) {
+fun IconButton(icon: ImageVector, says: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    Box(modifier.alpha(if (enabled) 1f else 0.5f).clip(CircleShape).clickable(enabled, role = Role.Button, onClickLabel = says, onClick = onClick).size(48.dp), contentAlignment = Alignment.Center) {
         Icon(icon, says, Modifier.size(22.dp), tint = Look.current.colors.strong)
     }
 
@@ -132,7 +133,8 @@ fun Dot(color: Color) = Box(Modifier.size(8.dp).clip(CircleShape).background(col
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, placeholder: String = "",
-    enabled: Boolean = true, mono: Boolean = false, lines: Int = 1, labelShown: Boolean = true, keys: KeyboardOptions = KeyboardOptions.Default,
+    enabled: Boolean = true, mono: Boolean = false, lines: Int = 1, hintLines: Int = lines, labelShown: Boolean = true, keys: KeyboardOptions = KeyboardOptions.Default,
+    start: ImageVector? = null, end: (@Composable () -> Unit)? = null,
 ) {
     val c = Look.current.colors
     val shape = RoundedCornerShape(Look.current.buttonRadius)
@@ -143,9 +145,13 @@ fun Field(
             value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label }, enabled,
             textStyle = style.copy(color = c.strong), keyboardOptions = keys, singleLine = lines == 1, maxLines = lines, cursorBrush = SolidColor(c.main),
         ) { inner ->
-            Box(Modifier.clip(shape).background(c.panel).border(1.dp, c.line, shape).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) Text(placeholder, color = c.soft, style = style, maxLines = lines)
-                inner()
+            Row(Modifier.clip(shape).background(c.panel).border(1.dp, c.line, shape), verticalAlignment = Alignment.Bottom) {
+                if (start != null) Box(Modifier.padding(start = 14.dp).height(48.dp), Alignment.Center) { Icon(start, null, Modifier.size(20.dp), tint = c.soft) }
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = if (start == null) 14.dp else 10.dp, end = if (end == null) 14.dp else 0.dp, top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, color = c.soft, style = style, maxLines = hintLines, overflow = if (hintLines < lines) TextOverflow.Ellipsis else TextOverflow.Clip)
+                    inner()
+                }
+                end?.invoke()
             }
         }
     }
@@ -186,7 +192,7 @@ fun <T> OneOf(all: List<T>, chosen: T, choose: (T) -> Unit, row: @Composable Row
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             row(it)
-            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.line, CircleShape), Alignment.Center) {
+            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.soft, CircleShape), Alignment.Center) {
                 if (it == chosen) Box(Modifier.size(10.dp).clip(CircleShape).background(c.main))
             }
         }
@@ -252,5 +258,10 @@ object Icons {
     val Image by lazy { icon("image", 1.8f, "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z M7.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0 M4 18l5.5-5 3.5 3 3-2.5 4.5 4") }
     val Finger by lazy { icon("finger", 1.8f, "M6.500 6.200a8 8 0 0 1 13.300 6c0 1.700-.1 3.300-.4 4.800 M4.300 14.500c.3-1 .4-1.800.4-2.900 0-1.100.2-2.100.6-3 M8.200 19c.7-2 1-4.400 1-6.800a3 3 0 0 1 6 0c0 2.900-.4 5.600-1.200 8 M12.200 12.300c0 2.900-.5 5.700-1.500 8.200") }
     val Key by lazy { icon("key", 1.8f, "M4.500 15.500a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M11.400 12.700L19.500 4.500 M16 8l3 3") }
+    val Find by lazy { icon("find", 2f, "M4.500 11a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0 M16 16l4 4") }
+    val Lock by lazy { icon("lock", 1.9f, "M7 11h10a1.500 1.500 0 0 1 1.500 1.500v6A1.500 1.500 0 0 1 17 20H7a1.500 1.500 0 0 1-1.500-1.500v-6A1.500 1.500 0 0 1 7 11z M8.500 11V7.500a3.500 3.500 0 0 1 7 0V11") }
+    val Plus by lazy { icon("plus", 2.2f, "M12 5v14 M5 12h14") }
+    val Pen by lazy { icon("pen", 2f, "M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19z") }
+    val Clock by lazy { icon("clock", 1.9f, "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M12 7.500V12l3 2") }
     val Settings by lazy { icon("settings", 1.8f, "M4 7h8 M18 7h2 M4 17h2 M12 17h8 M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0") }
 }

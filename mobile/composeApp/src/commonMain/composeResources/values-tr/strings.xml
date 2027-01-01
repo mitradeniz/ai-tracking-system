@@ -13,10 +13,18 @@
         <item quantity="other">%1$d iş engelli</item>
     </plurals>
     <string name="look_holo">Yeşil</string>
-    <string name="look_ra">Ra</string>
+    <string name="look_holo_text">Hep koyu</string>
+    <string name="look_phone">Telefona uy</string>
+    <string name="look_phone_text">Telefon koyuya geçince uygulama da geçer</string>
+    <string name="look_light">Açık</string>
+    <string name="look_dark">Koyu</string>
+    <string name="look_others">Başka görünümler</string>
     <string name="look_liquid">Sıvı cam</string>
+    <string name="look_liquid_text">Hep açık</string>
     <string name="nav_projects">Projeler</string>
     <string name="nav_eye">Göz: seni bekleyenler</string>
+    <string name="nav_eye_waits">Göz: seni bekleyen %1$d</string>
+    <string name="nav_many">99+</string>
     <string name="nav_manager">Yönetici</string>
     <string name="back">Geri</string>
     <string name="settings">Ayarlar</string>
@@ -47,6 +55,21 @@
         <item quantity="one">%1$d iş çalışıyor</item>
         <item quantity="other">%1$d iş çalışıyor</item>
     </plurals>
+    <plurals name="home_running_rest">
+        <item quantity="one">%1$d iş çalışıyor, gerisi yöneticide</item>
+        <item quantity="other">%1$d iş çalışıyor, gerisi yöneticide</item>
+    </plurals>
+    <string name="waits_title">Seni bekleyen</string>
+    <string name="waits_all">Hepsi</string>
+    <string name="waits_none">Bu projede seni bekleyen yok</string>
+    <plurals name="waits_more">
+        <item quantity="one">%1$d tane daha bekliyor</item>
+        <item quantity="other">%1$d tane daha bekliyor</item>
+    </plurals>
+    <string name="waits_read">Tamamını oku</string>
+    <string name="waits_look">Bak</string>
+    <string name="waits_hint">Karta dokun: ayrıntı.</string>
+    <string name="waits_hint_later">Karta dokun: ayrıntı. Sola kaydır: sonra bak.</string>
     <string name="home_none_running">Çalışan iş yok</string>
     <string name="home_no_board">Pano yolda</string>
     <string name="home_no_board_hint">Bilgisayarın panoyu bu telefona henüz göndermedi. Bir dakikadan uzun sürerse bilgisayarındaki uygulamayı kapatıp yeniden aç.</string>
@@ -100,33 +123,25 @@
     <string name="task_show">Pencereyi aç</string>
     <string name="progress_percent">%%1$d</string>
     <string name="progress_says">%%1$d bitti</string>
-    <plurals name="progress_of">
-        <item quantity="one">%1$d / %2$d görev</item>
-        <item quantity="other">%1$d / %2$d görev</item>
-    </plurals>
     <plurals name="progress_done_of">
         <item quantity="one">%1$d / %2$d görev bitti</item>
         <item quantity="other">%1$d / %2$d görev bitti</item>
-    </plurals>
-    <string name="progress_left">%1$d kaldı</string>
-    <plurals name="progress_tasks_left">
-        <item quantity="one">%1$d görev kaldı</item>
-        <item quantity="other">%1$d görev kaldı</item>
     </plurals>
     <string name="progress_all">Hepsi bitti</string>
     <string name="progress_none">Henüz görev yok</string>
     <string name="progress_running">%1$d çalışıyor</string>
     <string name="progress_still">çalışan iş yok</string>
-    <plurals name="progress_you">
-        <item quantity="one">%1$d seni bekliyor</item>
-        <item quantity="other">%1$d seni bekliyor</item>
-    </plurals>
-    <string name="progress_bad">%1$d engelli</string>
-    <string name="progress_next">%1$d sırada</string>
-    <string name="progress_open">Kaldı</string>
     <string name="project_more">Diğer: proje bilgileri, erişim, durdurma</string>
-    <string name="tasks_done">Bitenler</string>
     <string name="tasks_done_asks">Bitti, sana sorusu var</string>
+    <string name="filter_you">Sende</string>
+    <string name="filter_run">Çalışan</string>
+    <string name="filter_done">Biten</string>
+    <string name="filter_none">Burada görev yok</string>
+    <string name="filter_all">Bütün görevleri göster</string>
+    <string name="project_gone">Bu proje artık yok. Başka birini seç.</string>
+    <string name="task_blocks">Bu işi bekleyenler</string>
+    <string name="task_more">Diğer: bu görevle yapabileceklerin</string>
+    <string name="tasks_further">Daha çoğunu göster</string>
     <string name="tasks_older">Daha eskileri göster</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d tane daha</item>
@@ -365,6 +380,7 @@
     <string name="stop_none">Çalışan iş görünmüyor.</string>
     <string name="stop_text">Sohbetler durur, yeni iş kendiliğinden başlamaz. Yarım kalanlar kaldıkları yerde bekler. Otomatik başlatmayı yeniden bilgisayarından açarsın.</string>
     <string name="stop_not">Şunlara ulaşılamıyor, onlar sürer: %1$s</string>
+    <string name="stop_short">Durdur</string>
     <string name="stop_yes">Hepsini durdur</string>
     <string name="age_now">şimdi</string>
     <string name="age_minutes">%1$d dk</string>
@@ -414,10 +430,11 @@
     <string name="chat_uploading">Resim gönderiliyor: %1$d / %2$d</string>
     <string name="chat_asked">Bilgisayarının alması bekleniyor…</string>
     <string name="chat_to">Şu projeye yazıyorsun: %1$s</string>
-    <string name="chat_project">Proje: %1$s. Başkasını seç</string>
-    <string name="chat_projects_close">Proje listesini kapat</string>
+    <string name="chat_write_to">Yaz: %1$s</string>
+    <string name="chat_today">Bugün</string>
+    <string name="chat_answer">Yöneticinin cevabı</string>
+    <string name="chat_hold">Bu mesajla yapabileceklerin</string>
     <string name="chat_half">yarım yazı var</string>
-    <string name="chat_write">Yöneticiye yaz</string>
     <string name="chat_send">Gönder</string>
     <string name="chat_sending">Gönderiliyor…</string>
     <string name="chat_not_now">Şimdi gitmez: bağlantı gelince gönder.</string>
@@ -438,10 +455,17 @@
     <string name="set_connection">Bağlantı</string>
     <string name="set_hub">Hub</string>
     <string name="set_state">Durum</string>
+    <string name="set_address">Adres</string>
     <string name="set_live">Bağlı</string>
     <string name="set_computers">Bu telefonun güvendiği cihazlar</string>
+    <plurals name="set_trusted_n">
+        <item quantity="one">%1$d cihaz</item>
+        <item quantity="other">%1$d cihaz</item>
+    </plurals>
+    <string name="set_trusted">Güvenilen cihazlar</string>
     <string name="set_code_check">Bilgisayarın ve onun onayladığı cihazlar. Her biri aynı kodu kendi ekranında gösterir.</string>
     <string name="set_this_phone">Bu telefon</string>
+    <string name="set_phone">Telefonun kodu ve anahtarları</string>
     <string name="keys_signs">İmza attığı anahtar</string>
     <string name="keys_opens">Okuduğu anahtar</string>
     <string name="keys_hardware">Telefonun güvenli donanımında</string>
@@ -514,6 +538,11 @@
     <string name="say_close">Kapat</string>
 
     <string name="set_alerts">Bildirimler</string>
+    <string name="set_on">Açık</string>
+    <string name="set_off">Kapalı</string>
+    <string name="set_alerts_not_shown">Açık, ama telefon göstermiyor</string>
+    <string name="set_alerts_late">Açık, ama haberler geç gelebilir</string>
+    <string name="set_alerts_quiet">Açık, %1$s–%2$s arası sessiz</string>
     <string name="alerts_ask">Seni bekleyen bir iş olunca haber vereyim mi?</string>
     <string name="alerts_why">Bunun için uygulama kapalıyken de hub'ına bağlı kalır; başka bir servis kullanılmaz. Telefon sana iki şey sorar: uygulama bildirim gösterebilsin mi ve telefon uyurken bağlantısı açık kalabilsin mi. İkincisi olmazsa haberler gecikebilir.</string>
     <string name="alerts_yes">Evet, haber ver</string>
@@ -552,6 +581,12 @@
     <string name="choice_strong_none">Bu, sohbete bir hak verir; bu telefon imza için parmak izi isteyemiyor. Bilgisayarında cevapla.</string>
     <string name="choice_strong_none_apple">Bu, sohbete bir hak verir; bu iPhone imza için %9$s isteyemiyor. Bilgisayarında cevapla.</string>
     <string name="set_strong">Parmak izi anahtarı</string>
+    <string name="set_strong_on">Kurulu</string>
+    <string name="set_strong_off">Kurulu değil</string>
+    <string name="set_strong_waiting">Bilgisayarında onay bekliyor</string>
+    <string name="set_strong_gone">Yenisi gerekiyor</string>
+    <string name="set_strong_none">Bu telefonda olmuyor</string>
+    <string name="set_strong_look">Bakman gerekiyor</string>
     <string name="set_strong_apple">%9$s anahtarı</string>
     <string name="set_devices">Hub'daki cihazlar</string>
     <string name="set_remove_strong">Parmak izi anahtarını da kaldırmak için parmak izin istenir. Onaylamazsan anahtar buradan yine silinir ama bilgisayarındaki listede kalır: oradan kaldır.</string>
@@ -737,6 +772,7 @@
     <!-- The vault -->
     <string name="vault">Kasa</string>
     <string name="vault_trial_only">Yalnız denemek için: buraya gerçek şifre koyma. Kasayı henüz bağımsız bir uzman incelemedi.</string>
+    <string name="vault_trial_short">Yalnız denemek için: buraya gerçek şifre koyma.</string>
     <string name="vault_soft">Bu telefon kasa anahtarlarını yazılımda tutuyor (emülatör ya da simülatör). Denemeye yarar, gizli bilgi için olmaz.</string>
     <string name="vault_what">Şifrelerin telefonunda durur. Telefondan kapalı çıkar; bilgisayarın ve hub açamaz. Bilgisayar kapalıyken de çalışır.</string>
     <string name="vault_make">Kasa kur</string>
@@ -767,10 +803,13 @@
     <string name="vault_full_items">Hub'daki kasa yeri %%1$d dolu. Gerekmeyenleri sil: sınıra gelince yeni bir şey alınmaz.</string>
     <string name="vault_full_history">Kasanın hub'daki geçmişi %%1$d dolu. Sınıra gelince yeni değişiklik alınmaz; içindekiler yine açılır.</string>
     <string name="vault_working">Bir saniye…</string>
-    <string name="vault_search">Ara</string>
+    <string name="vault_search">Kasada ara</string>
     <string name="vault_add">Ekle</string>
     <string name="vault_empty">Henüz kayıt yok.</string>
     <string name="vault_not_found">Bulunamadı.</string>
+    <string name="vault_recent">Son kullanılan</string>
+    <string name="vault_all">Hepsi · %1$d</string>
+    <string name="vault_more">Diğer: kasayla ilgili her şey</string>
     <string name="vault_waits">Henüz yalnız bu telefonda</string>
     <string name="vault_conflict">İki telefonda değişti</string>
     <string name="vault_deleted_there">%1$s üzerinde silindi, bu arada değiştirildi</string>
@@ -783,6 +822,10 @@
     <string name="vault_hide">Gizle</string>
     <string name="vault_copy">Kopyala</string>
     <string name="vault_copied">Kopyalandı. 30 saniye sonra panodan silinir.</string>
+    <string name="vault_copied_of">Kopyalandı: %1$s. 30 saniye sonra panodan silinir.</string>
+    <string name="vault_copy_password">Şifreyi kopyala: %1$s</string>
+    <string name="vault_copy_code">Tek kullanımlık kodu kopyala: %1$s</string>
+    <string name="vault_copy_api">API anahtarını kopyala: %1$s</string>
     <string name="vault_seconds">%1$d sn sonra kapanır</string>
     <string name="vault_code_seconds">%1$d sn sonra yeni kod</string>
     <string name="vault_old">Eski şifreler</string>
@@ -913,6 +956,8 @@
     <string name="vault_finger_unlock">Kasanın kilidini aç</string>
     <string name="vault_finger_unlock_text">Kayıtlarının adları görünür. Her şifre ayrıca sorulur.</string>
     <string name="vault_finger_show">Bir gizliyi aç</string>
+    <string name="vault_finger_copy">Bir gizliyi kopyala</string>
+    <string name="vault_finger_copy_text">Ekranda gösterilmez, 30 saniye sonra panodan silinir.</string>
     <string name="vault_finger_keep">Eski şifreyi sakla</string>
     <string name="vault_finger_keep_text">Yenisinin yanında saklanmak için açılır.</string>
     <string name="vault_finger_save">Kaydı kaydet</string>

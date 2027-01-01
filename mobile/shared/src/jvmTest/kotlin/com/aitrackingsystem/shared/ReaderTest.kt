@@ -199,6 +199,17 @@ class ReaderTest {
     }
 
     @Test
+    fun aNoteIsLeftOutOnlyWhenAllOfItWasAskedAlready() {
+        val w = Waiting(id = "w", task = "T-04", kind = WaitingKind.Decision, since = 0, question = "Merge the form now, or wait for the server?", detail = "PR 12 is ready. Its checks are **green**, and it was tried on a phone.")
+        for (note in listOf("Merge the form now, or wait for the server?", "T-04: merge the form now, or wait for the server", "PR 12 is ready.\nMerge the form now, or wait for the server?", "Its checks are green, and it was tried on a phone.", "it was tried on a phone"))
+            assertEquals(note != "it was tried on a phone", Part.Note !in w.copy(note = note).parts(), note)
+        // What the manager advises, one word more, or one that turns it around: shown.
+        for (note in listOf("Merge", "Wait.", "Do not merge the form now, or wait for the server?", "Merge the form now, or wait for the server? I would wait.", "PR 12 is not ready.", "T-04", "…"))
+            assertTrue(Part.Note in w.copy(note = note).parts(), note)
+        assertTrue(Part.Note in w.copy(question = null, detail = null, note = "Look at it").parts())
+    }
+
+    @Test
     fun noOtherAppDrawsOverThisOne() {
         val app = File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "androidApp/src").exists() }, "androidApp/src/main")
         assertTrue("android.permission.HIDE_OVERLAY_WINDOWS" in File(app, "AndroidManifest.xml").readText())

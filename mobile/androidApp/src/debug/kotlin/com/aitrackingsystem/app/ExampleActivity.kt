@@ -52,6 +52,7 @@ import com.aitrackingsystem.shared.Space
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Unsaid
+import com.aitrackingsystem.shared.VaultModel
 import com.aitrackingsystem.shared.VitalLimit
 import com.aitrackingsystem.shared.Vitals
 import com.aitrackingsystem.shared.Waiting
@@ -85,20 +86,22 @@ import kotlin.time.Instant
 /**
  * The whole app on the board of the contract's example (protocol/vectors/phone.json), without a hub: nothing
  * is sent, a command only looks as if a computer did it (mobile/README.md).
- * adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es look ra --es language tr --es board board
+ * adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es look dark --es language tr --es board board
  */
 class ExampleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val asked = { name: String -> intent.getStringExtra(name) }
         val settings = Settings(object : Prefs {
-            override fun get(key: String) = if (key == "look") Look.entries.find { it.name.equals(asked("look"), ignoreCase = true) }?.name else asked(key)
+            override fun get(key: String) = if (key == "look") (LookChoice.entries.find { it.name.equals(asked("look"), ignoreCase = true) } ?: LookChoice.Dark).saved else asked(key)
             override fun set(key: String, value: String?) = Unit
         })
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old", asked("requests"), asked("yours"))
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old", asked("requests"), asked("yours"),
+            // --es vault phone: the vault of the app itself, which is empty where nobody made one.
+            if (asked("vault") == "phone") (application as TrackerApp).model.vault else null)
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -128,9 +131,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
  * "oldHub" (--es hub old): the hub does not say which devices are connected.
  * "requests": on|off|newer, what chats prepared: one of each sort, none (as without it), or one of a later app.
  * "yours": on|over, tasks that are with the person and chats that wait for what they started; over: the time of that wait has passed.
+ * "vault" (--es vault phone): the one of the app itself; null: a phone that cannot have one, and the bar has four places.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean, requests: String?, yours: String?) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean, requests: String?, yours: String?, override val vault: VaultModel?) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {

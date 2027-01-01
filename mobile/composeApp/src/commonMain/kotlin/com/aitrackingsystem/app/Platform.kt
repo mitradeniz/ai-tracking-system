@@ -18,9 +18,9 @@ expect fun morningIn(days: Int): Long
 @Composable
 expect fun SystemBack(enabled: Boolean, onBack: () -> Unit)
 
-/** The clock and the icons in the system's bars: light on a dark look, dark on a light one. */
+/** The clock and the icons in the system's bars: light on a dark look, dark on a light one. "follows": the look goes with the system's own light and dark, which is then left as it is. */
 @Composable
-expect fun SystemBars(dark: Boolean)
+expect fun SystemBars(dark: Boolean, follows: Boolean)
 
 /** While this is shown, nobody gets a picture of the app: no screenshot, no recording, and none in the list of recent apps. On an iPhone only the last can be had. */
 @Composable

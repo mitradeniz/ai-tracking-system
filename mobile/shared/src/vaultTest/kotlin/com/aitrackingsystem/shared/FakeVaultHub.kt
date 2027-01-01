@@ -35,6 +35,9 @@ class FakeVaultHub(crypto: DeviceCrypto) : Transport {
     /** Asked before each request that changes something: true, and it gets lost after it was done. */
     @Volatile var loses: (String) -> Boolean = { false }
     val sent = CopyOnWriteArrayList<String>()
+    /** What happens while a request is on its way here, and while its answer is on its way back: its method, its path and who asks. */
+    @Volatile var going: suspend (String, String, String) -> Unit = { _, _, _ -> }
+    @Volatile var coming: suspend (String, String, String) -> Unit = { _, _, _ -> }
     val joins = CopyOnWriteArrayList<Envelope>()
 
     /** What the vault's service says to a command that came for it; null: nothing. */
@@ -147,7 +150,9 @@ class FakeVaultHub(crypto: DeviceCrypto) : Transport {
             return HttpAnswer(200, """{"jti":"$jti"}""")
         }
         if (path.startsWith("v1/commands/")) return said[path.removePrefix("v1/commands/")]?.let { HttpAnswer(200, it.toString()) } ?: no(404)
-        val a = answer(method, path, token!!, o)
+        going(method, path, token!!)
+        val a = answer(method, path, token, o)
+        coming(method, path, token)
         if (method == "POST" && loses(path)) throw java.io.IOException("the answer was lost")
         return if (a.status == 200) HttpAnswer(200, lies(path, Json.parseToJsonElement(a.body).jsonObject).toString()) else a
     }

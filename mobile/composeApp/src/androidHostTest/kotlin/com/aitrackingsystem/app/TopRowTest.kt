@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** The computer's name and how it is, at the top of the eye: a line each, whatever its name, the phone's width and the size of its letters. */
+/** The computer's name and how it is, at the top of the eye: whole wherever it can be, whatever its name, the phone's width and the size of its letters. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "en-w360dp-h2400dp-mdpi")
@@ -31,31 +31,33 @@ class TopRowTest {
     private fun state(name: String, seen: Long? = null) =
         UiState(UiState.Stage.Ready, projects = listOf(ProjectView("p", "Landing", BoardDoc(tasks = emptyList()), computerName = name, on = true)), link = if (seen == null) Link.Live else Link.Lost, seen = seen)
 
-    private fun row(s: UiState, look: Look = Look.Ra, large: Boolean = false) = Screen(look) { if (large) Large { TopRow(s, true, null) {} } else TopRow(s, true, null) {} }
+    private fun row(s: UiState, look: Look = Look.Ra, large: Boolean = false) = Screen(look) { if (large) Large { TopRow(s, null) {} } else TopRow(s, null) {} }
     private fun home(s: UiState) = Screen(Look.Ra) { HomeScreen(s, Desk(noPhone(), mutableStateMapOf(), MainScope(), {}, { _, _ -> }, {})) }
 
     private fun Screen.node(text: String): SemanticsNode = nodes().single { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
     private fun Screen.cut(text: String): Boolean = mutableListOf<TextLayoutResult>().also { node(text).config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single().let { it.isLineEllipsized(0) }
 
+    /** In a line where both fit. Else the name may be cut and never how it is. */
     private fun check(width: Int, live: String, seen: String) {
         for (look in Look.entries) for (large in listOf(false, true)) for (name in listOf("MBP M1 Pro", long)) {
             for ((s, how) in listOf(state(name) to live, state(name, yesterday) to seen)) {
                 val r = row(s, look, large)
-                assertEquals(listOf(name, how), r.texts())
-                assertEquals(listOf(1, 1), r.lines(name) + r.lines(how), "$name, $how, $look, large $large")
-                assertEquals(name == long, r.cut(name), "$name, $look, large $large")
-                assertFalse(r.cut(how), "$how, $look, large $large")
+                val case = "$name, $how, $look, large $large"
+                assertEquals(setOf(name, how), r.texts().toSet())
+                assertEquals(listOf(1, 1), r.lines(name) + r.lines(how), case)
+                assertEquals(name == long, r.cut(name), case)
+                assertFalse(r.cut(how), case)
+                val (named, said) = r.node(name).boundsInRoot to r.node(how).boundsInRoot
+                if (said.top >= named.bottom) assertTrue(name == long || large || how == seen, "$case: there is room for both") else assertTrue(said.left > named.right && name != long, case)
                 r.fits(width)
-                // The buttons keep their size and their place at the edge.
-                for (b in listOf("vault", "settings")) r.button(names.getValue(live).getValue(b)).boundsInRoot.let { assertTrue(it.width >= 48f && it.height >= 48f && it.right <= width, "$b $it") }
+                // The vault and the settings are in the bar.
+                assertEquals(1, r.nodes().count { SemanticsActions.OnClick in it.config }, "${r.says()}")
             }
         }
     }
 
-    private val names = mapOf("Live" to mapOf("vault" to "Vault", "settings" to "Settings"), "Canlı" to mapOf("vault" to "Kasa", "settings" to "Ayarlar"))
-
     @Test
-    fun aLineEachOnAPhone() = check(360, "Live", "Seen ${clockText(yesterday)}")
+    fun itFitsOnAPhone() = check(360, "Live", "Seen ${clockText(yesterday)}")
 
     @Test
     @Config(qualifiers = "tr-w360dp-h2400dp-mdpi")
@@ -65,18 +67,17 @@ class TopRowTest {
     @Config(qualifiers = "tr-w320dp-h2400dp-mdpi")
     fun andOnTheNarrowestOne() = check(320, "Canlı", "En son ${clockText(yesterday)}")
 
+    /** The button that stops all is beside it, on the narrowest phone too. */
     @Test
-    fun stoppingAllIsBelowTheHeadlineOnAPhone() {
-        val s = home(state("MBP M1 Pro"))
-        assertTrue(s.button("Stop everything").boundsInRoot.top > s.node("Live").boundsInRoot.bottom + 200, "below the eye")
-        assertEquals(320f, s.button("Stop everything").boundsInRoot.width)
-    }
-
-    @Test
-    @Config(qualifiers = "en-w800dp-h1200dp-mdpi")
-    fun andBesideTheNameWhereThereIsRoom() {
-        val s = home(state("MBP M1 Pro"))
-        assertTrue(s.button("Stop everything").boundsInRoot.let { it.top < s.node("Live").boundsInRoot.bottom && it.width < 200 })
+    @Config(qualifiers = "tr-w320dp-h2400dp-mdpi")
+    fun stoppingAllIsBesideTheName() {
+        for (name in listOf("MBP M1 Pro", long)) {
+            val s = home(state(name))
+            val stop = s.button("Durdur").boundsInRoot
+            assertEquals(300f, stop.right)
+            assertTrue(s.nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { name in it.text } }.all { it.boundsInRoot.right <= stop.left && it.boundsInRoot.top < stop.bottom })
+            s.fits(320)
+        }
     }
 
     @Test

@@ -4,7 +4,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Link
-import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
@@ -29,12 +28,8 @@ class LeftProjectTest {
     private fun words(view: ProjectView, state: UiState): List<String> = screen(view, state).texts()
 
     private fun screen(view: ProjectView, state: UiState): Screen {
-        val settings = Settings(object : Prefs {
-            override fun get(key: String): String? = null
-            override fun set(key: String, value: String?) = Unit
-        })
         val desk = Desk(noPhone(), mutableStateMapOf(), CoroutineScope(Dispatchers.Unconfined), {}, { _, _ -> }, {})
-        return Screen(settings.look) { ProjectScreen(view, state.copy(projects = listOf(view)), desk) }
+        return Screen(Look.Ra) { ProjectScreen(view, state.copy(projects = listOf(view)), desk) }
     }
 
     @Test

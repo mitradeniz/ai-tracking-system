@@ -18,7 +18,7 @@ class RemoveTest {
             override fun get(key: String): String? = null
             override fun set(key: String, value: String?) = Unit
         })
-        return drawnTexts(settings.look) { SettingsScreen(state, noPhone(), settings, onLeft = {}, alerts = null, keys = null) {} }
+        return drawnTexts(Look.Ra) { SettingsScreen(state, noPhone(), settings, onLeft = {}, alerts = null, keys = null) {} }
     }
 
     @Test

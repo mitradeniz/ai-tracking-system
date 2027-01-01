@@ -53,8 +53,7 @@ fun FillApp(model: VaultModel, settings: Settings, reader: Reader, place: FillPl
 /** Over another app, in this one's look and language. */
 @Composable
 internal fun OverPage(settings: Settings, reader: Reader, content: @Composable () -> Unit) = InLanguage(settings.language) {
-    LookTheme(settings.look) {
-        SystemBars(Look.current.colors.dark)
+    ChosenLook(settings) {
         val c = Look.current.colors
         CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
