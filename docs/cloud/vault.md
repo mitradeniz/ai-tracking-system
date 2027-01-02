@@ -712,7 +712,52 @@ Kasa 10 (ATS-87). The extension in the person's own browser asks the service, th
 **Safari** was looked at and not built. The extension's own code would mostly do. But Safari hands messages only to an app that brings the extension along, and app and extension run in a sandbox of their own, which does not reach the service's socket as it is. It would take an app of ours, and a way from it to the service that has been reviewed. It runs for good only when signed, and to give it to anybody takes Apple's paid developer program; unsigned it has to be allowed again after each start of Safari. The other way, a *credential provider* as password managers have, needs that program too. **Recommended**: Chrome first, and Safari only if the owner wants that account; details in the service's `docs/safari.md`.
 
 **Tried** with made-up passwords, the real hub, a trial phone and Chrome for Testing 158, a trial site for each case: fills in after the approval; not at a similar address, in a frame, without an approval, after a lock, on a page that was left or loaded anew, or while one project's chats run as the person; an offer reaches the phone. After it the passwords were searched for in the browser's folder, the service's and the hub's. **Tried with the phone's screens** (2026-12-29, Android emulator and iPhone simulator, the real service, the extension in Chrome for Testing, made-up passwords): a form filled in after a yes, also with the one-time code; a look-alike address, for which nothing was offered; a no; two minutes gone by; a locked vault; an offer kept over an item and as a new one. Only on Android: the page closed while the phone was asked, and the notification while the app is in the background. Only on the iPhone: a face that is not the right one, after which nothing is sent. **Not tried**: a real phone, so no real finger or face; two phones that are asked at once with the real service (in tests only); a phone whose clock is wrong by minutes, on which a form may count as run out; TalkBack and VoiceOver; the person's own Chrome, Edge and other browsers; the installation; real sites. Not built: making a password in the browser, forms in a shadow root, remembering a no.
-**Tried for ATS-96-F1** (2026-12-31, the service's branch `task/ATS-96-F1`), in Chrome for Testing 158 with real clicks and keys, the real hub, a trial phone that goes by [the rule for a site](#which-addresses-are-one-site) with the app's own list, and made-up passwords: the question comes by itself after a sign-in and in a form for a new account, and after a yes the phone has account and password; after a no, a closed tab and two minutes the password was not in the extension's memory (the first try still found it there; put right), nor in any file of the browser, the service or the hub. An item for `www.` is filled in on `login.`, and not on a site that is only like it. Two steps, on two pages and on one, filled in and kept. Neither filled in nor asked on `http`, on a port and in frames of the same or another site. **Not tried**: this version with the app's own code on a phone or an emulator, a browser with a window, real sites.
+**Tried for ATS-96-F1** (2026-12-31, the service's branch `task/ATS-96-F1`), in Chrome for Testing 158 with real clicks and keys, the real hub, a trial phone that goes by [the rule for a site](#which-addresses-are-one-site) with the app's own list, and made-up passwords: the question comes by itself after a sign-in and in a form for a new account, and after a yes the phone has account and password; after a no, a closed tab and two minutes the password was not in the extension's memory (the first try still found it there; put right), nor in any file of the browser, the service or the hub. An item for `www.` is filled in on `login.`, and not on a site that is only like it. Two steps, on two pages and on one, filled in and kept. Neither filled in nor asked on `http`, on a port and in frames of the same or another site. **Not tried** then: this version with the app's own code ([tried since, in an emulator](#extension-service-and-app-together)), a browser with a window, real sites.
+
+#### Extension, service and app together
+
+2027-01-02 (ATS-87-F3), with made-up passwords only. **The installed service and a real phone were not tried**: that takes an administrator's password and the owner's finger, and it was decided to leave it out.
+
+What stood in for what:
+
+- **The extension and the service** as they were reviewed (the service's branch `review/ATS-96-F1-F1`). The service ran as the trial program, started by hand as the Mac's own user: not installed, and not as `_aitrackkasa`.
+- **The app** built from `cloud` at `f308186a`, as a debug build, on an Android 16 (36.1) emulator with its made-up finger. The release build takes no hub without `https`, and refused the trial hub, as it should.
+- **Chrome 159**, the program that the Mac has, without a window and with an empty profile of its own. A trial site on the same Mac under made-up names, a trial hub, and a trial computer with the example project.
+- **That chats have their own user** stood in a made-up settings file.
+
+**Passed in the emulator**
+
+| Tried | What was seen |
+|---|---|
+| Letting the service into the vault | the codes of service, computer and phone fitted, and it was ready |
+| A password typed on a new account's page | the extension asked, after the yes the phone showed the same address and code, and kept account and password after two confirmations |
+| Filling in after a yes | the field was empty before, and had the right account and password after the finger |
+| No yes | nothing was filled in after *Reject*, after the system's dialog was closed, or with a finger that is not the right one |
+| A yes that came too late | the page had been left while the dialog stood open: the phone said that the request does not fit any more, and the next page got nothing |
+| Addresses that are only like it | `shop.examp1e.com` and `shop.example.com.example.net`: the phone offered nothing and had only *Reject* |
+| Other addresses of the same site | the item for `shop.example.com` was filled in at `login.shop.example.com` and `www.example.com`; the phone showed both addresses and a warning |
+| Three refusals within ten minutes | the service asked the phone nothing more, whatever was approved in between |
+| A project whose chats run as the person | neither filled in nor asked |
+| *Keep what I typed here*, with the vault locked first | opened with the finger, the offer went into the item of the same account, with the old password kept beside it; the next form got the new one |
+| *No* to the extension's question | the phone was not asked |
+| Nobody answers | after two minutes the browser said so, the field was empty, and the card was gone from the phone |
+| What is left | none of the made-up passwords was in a file of the browser, the service, the hub or the trial computer, nor in the emulator's log |
+
+**Did not pass**: nothing. No fault was found in extension, service or app.
+
+**Not tried**
+
+- the installed service, `fill on` as root and the files below `/Library`
+- the chats' own macOS user with a real chat, together with filling in
+- a real phone: a real finger that approves for the browser, and its key store
+- Edge, which that Mac does not have; the person's own Chrome profile, and a browser with a window
+- real sites; the iPhone with this version of the extension
+- the one-time code and sign-ins in two steps with the app itself (the code was tried with the app and the extension before these)
+
+**What the automatic tests cover beside that.** They know no app and no installation, a trial phone answers in its place:
+
+- **The extension's 32 tries** (`scripts/trial.sh --browser`, all passed in Chrome 159): filling in with and without a yes, look-alike addresses, frames, `http` and ports, forms that send elsewhere or change meanwhile, the question after typing, sign-ins in two steps, and ten pages that mean harm.
+- **The service's 71 tests** with the real hub (all passed): the format against the shared examples, pairing, chats' requests and their limits, cleaning an answer, who is served, a form and an offer with their ends. None of them installs anything.
 
 ### What the service's first version does
 
@@ -942,6 +987,6 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); [tried on a real Mac](../chats-user.md#state) with the example project |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried](#what-the-services-first-version-does), also [installed on a real Mac](#the-service-on-a-real-mac); restart and sleep not tried |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |
-| Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension, service and the phone's screens are written and were tried together; **not tried with the installed service, nor on real phones**. Since ATS-96-F1 it asks by itself whether to keep a typed password, and does sign-ins in two steps |
+| Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension, service and the phone's screens are written and were tried together; [together with the app in an emulator](#extension-service-and-app-together) too; **not tried with the installed service, nor on real phones**. Since ATS-96-F1 it asks by itself whether to keep a typed password, and does sign-ins in two steps |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.
